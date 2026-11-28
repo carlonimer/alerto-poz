@@ -86,53 +86,65 @@
     <!-- Content Workspace -->
     <main class="dashboard-grid" id="dash-main" style="display: none">
       <!-- Sidebar Navigation -->
-      <nav class="sidebar-nav">
-        <button class="nav-btn active" data-tab="map">
+      <nav class="sidebar-nav" id="sidebar-nav">
+        <div class="sidebar-burger-row">
+          <button
+            type="button"
+            class="sidebar-burger-btn"
+            id="btn-sidebar-toggle"
+            title="Toggle Sidebar"
+            aria-label="Toggle Sidebar"
+          >
+            <i class="fa-solid fa-bars"></i>
+            <span class="nav-label">Menu</span>
+          </button>
+        </div>
+        <button class="nav-btn active" data-tab="map" title="Command Map">
           <i class="fa-solid fa-map-location-dot"></i>
-          <span>Command Map</span>
+          <span class="nav-label">Command Map</span>
         </button>
-        <button class="nav-btn" data-tab="logs">
+        <button class="nav-btn" data-tab="logs" title="Active Logs">
           <i class="fa-solid fa-list-check"></i>
-          <span>Active Logs</span>
+          <span class="nav-label">Active Logs</span>
           <span class="badge-count hidden" id="unread-count">0</span>
         </button>
-        <button class="nav-btn" data-tab="responders">
+        <button class="nav-btn" data-tab="responders" title="Responders">
           <i class="fa-solid fa-truck-medical"></i>
-          <span>Responders</span>
+          <span class="nav-label">Responders</span>
         </button>
-        <button class="nav-btn" data-tab="broadcast" id="nav-btn-broadcast">
+        <button class="nav-btn" data-tab="broadcast" id="nav-btn-broadcast" title="Broadcasts">
           <i class="fa-solid fa-bullhorn"></i>
-          <span>Broadcasts</span>
+          <span class="nav-label">Broadcasts</span>
         </button>
-        <button class="nav-btn" data-tab="analytics">
+        <button class="nav-btn" data-tab="analytics" title="DRR Analytics">
           <i class="fa-solid fa-chart-pie"></i>
-          <span>DRR Analytics</span>
+          <span class="nav-label">DRR Analytics</span>
         </button>
-        <button class="nav-btn" data-tab="history">
+        <button class="nav-btn" data-tab="history" title="Emergency History">
           <i class="fa-solid fa-clock-rotate-left"></i>
-          <span>Emergency History</span>
+          <span class="nav-label">Emergency History</span>
         </button>
-        <button class="nav-btn" data-tab="feedbacks">
+        <button class="nav-btn" data-tab="feedbacks" title="Feedbacks">
           <i class="fa-solid fa-comments"></i>
-          <span>Feedbacks</span>
+          <span class="nav-label">Feedbacks</span>
         </button>
-        <button class="nav-btn" data-tab="weather_control" id="nav-btn-weather-control">
+        <button class="nav-btn" data-tab="weather_control" id="nav-btn-weather-control" title="Weather Control">
           <i class="fa-solid fa-cloud-sun-rain"></i>
-          <span>Weather Control</span>
-          <span class="badge" id="badge-weather-nav-status" style="margin-left: auto; background: #64748b; color: white; padding: 2px 7px; border-radius: 10px; font-size: 10px; font-weight: 700; text-transform: uppercase;">NORMAL</span>
+          <span class="nav-label">Weather Control</span>
+          <span class="badge nav-badge" id="badge-weather-nav-status" style="margin-left: auto; background: #64748b; color: white; padding: 2px 7px; border-radius: 10px; font-size: 10px; font-weight: 700; text-transform: uppercase;">NORMAL</span>
         </button>
-        <button class="nav-btn" data-tab="id_verifications" id="nav-btn-id-verifications">
+        <button class="nav-btn" data-tab="id_verifications" id="nav-btn-id-verifications" title="ID Verifications">
           <i class="fa-solid fa-id-card"></i>
-          <span>ID Verifications</span>
-          <span class="badge" id="badge-pending-id-count" style="margin-left: auto; background: #e65100; color: white; display: none; padding: 2px 7px; border-radius: 10px; font-size: 11px; font-weight: 700;">0</span>
+          <span class="nav-label">ID Verifications</span>
+          <span class="badge nav-badge" id="badge-pending-id-count" style="margin-left: auto; background: #e65100; color: white; display: none; padding: 2px 7px; border-radius: 10px; font-size: 11px; font-weight: 700;">0</span>
         </button>
-        <button class="nav-btn emergency-btn hidden" data-tab="brgy_assist" id="nav-btn-brgy-assist">
+        <button class="nav-btn emergency-btn hidden" data-tab="brgy_assist" id="nav-btn-brgy-assist" title="MDRRMO Backup">
           <i class="fa-solid fa-truck-fast"></i>
-          <span>MDRRMO Backup</span>
+          <span class="nav-label">MDRRMO Backup</span>
         </button>
-        <button class="nav-btn hidden" data-tab="assistance_requests" id="nav-btn-assistance-reqs">
+        <button class="nav-btn hidden" data-tab="assistance_requests" id="nav-btn-assistance-reqs" title="Brgy Requests">
           <i class="fa-solid fa-hand-holding-medical"></i>
-          <span>Brgy Requests</span>
+          <span class="nav-label">Brgy Requests</span>
         </button>
       </nav>
 
@@ -140,7 +152,7 @@
       <section class="dashboard-viewport">
         <!-- Pane 1: Live Command Map -->
         <div class="tab-pane active" id="pane-map">
-          <div class="map-layout-grid">
+          <div class="map-layout-grid" id="map-layout-grid">
             <div class="map-panel">
               <div id="command-map" class="leaflet-map-desktop"></div>
 
@@ -175,35 +187,6 @@
                   </div>
                 </div>
               </div>
-              <div class="legend-panel">
-                <span
-                  ><i class="fa-solid fa-circle text-danger"></i> Incident
-                  Alert</span
-                >
-                <span
-                  ><i class="fa-solid fa-circle text-warning"></i> En
-                  Route</span
-                >
-                <span
-                  ><i class="fa-solid fa-truck-medical text-primary"></i>
-                  Ambulance</span
-                >
-                <span
-                  ><i class="fa-solid fa-fire-extinguisher text-amber"></i> Fire
-                  Engine</span
-                >
-                <span
-                  ><i class="fa-solid fa-shield-halved text-info"></i> PNP
-                  Patrol Car</span
-                >
-                <span
-                  ><i
-                    class="fa-solid fa-faucet-drip text-primary"
-                    style="color: blue"
-                  ></i>
-                  Water Device</span
-                >
-              </div>
               <!-- Barangay Admin: Request MDRRMO Assistance Button -->
               <div id="brgy-assist-container" class="hidden" style="position: absolute; bottom: 80px; left: 50%; transform: translateX(-50%); z-index: 1000;">
                   <button id="btn-brgy-assist" style="background: #e74c3c; color: white; padding: 15px 30px; font-size: 18px; font-weight: bold; border-radius: 50px; border: 3px solid #c0392b; box-shadow: 0 4px 15px rgba(231,76,60,0.5); cursor: pointer; display: flex; align-items: center; gap: 10px; transition: transform 0.2s, background 0.2s;">
@@ -213,29 +196,40 @@
               </div>
             </div>
 
-            <!-- Mapping details sidebars -->
-            <div class="details-sidebar">
+            <!-- Mapping details sidebars (Hidden by default until an incident is selected) -->
+            <div class="details-sidebar hidden" id="details-sidebar">
               <div class="sidebar-card comms-card incident-details-card">
-                <div class="comms-header">
-                  <h3>Selected Incident</h3>
-                  <div
-                    class="comms-actions"
-                    id="admin-comms-actions"
-                    style="display: none"
-                  >
-                    <button
-                      class="btn-icon"
-                      id="btn-admin-call"
-                      title="Voice Call"
+                <div class="comms-header" style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid var(--border-color); padding-bottom: 12px; margin-bottom: 16px;">
+                  <h3 style="border-bottom: none; padding-bottom: 0; margin-bottom: 0;">Selected Incident</h3>
+                  <div style="display: flex; align-items: center; gap: 6px;">
+                    <div
+                      class="comms-actions"
+                      id="admin-comms-actions"
+                      style="display: none"
                     >
-                      <i class="fa-solid fa-phone"></i>
-                    </button>
+                      <button
+                        class="btn-icon"
+                        id="btn-admin-call"
+                        title="Voice Call"
+                      >
+                        <i class="fa-solid fa-phone"></i>
+                      </button>
+                      <button
+                        class="btn-icon"
+                        id="btn-admin-video"
+                        title="Video Call"
+                      >
+                        <i class="fa-solid fa-video"></i>
+                      </button>
+                    </div>
                     <button
+                      type="button"
                       class="btn-icon"
-                      id="btn-admin-video"
-                      title="Video Call"
+                      id="btn-close-incident-panel"
+                      title="Close Incident Management"
+                      style="width: 28px; height: 28px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-secondary);"
                     >
-                      <i class="fa-solid fa-video"></i>
+                      <i class="fa-solid fa-xmark"></i>
                     </button>
                   </div>
                 </div>
@@ -252,7 +246,7 @@
                 </div>
               </div>
 
-              <div class="sidebar-card chat-card">
+              <div class="sidebar-card chat-card" id="dispatcher-chat-card" style="display: none;">
                 <div
                   id="dispatcher-chat-container"
                   class="dispatcher-chat-container"

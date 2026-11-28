@@ -158,16 +158,66 @@ body {
     grid-template-columns: 240px 1fr;
     height: calc(100vh - 67px);
     overflow: hidden;
+    transition: grid-template-columns 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dashboard-grid.sidebar-minimized {
+    grid-template-columns: 72px 1fr;
 }
 
 /* Navigation sidebar */
 .sidebar-nav {
     background-color: var(--bg-secondary);
     border-right: 1px solid var(--border-color);
-    padding: 16px 12px;
+    padding: 14px 12px;
     display: flex;
     flex-direction: column;
     gap: 6px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    transition: padding 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dashboard-grid.sidebar-minimized .sidebar-nav {
+    padding: 14px 10px;
+}
+
+.sidebar-burger-row {
+    display: flex;
+    align-items: center;
+    padding-bottom: 8px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.sidebar-burger-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    width: 100%;
+    text-align: left;
+}
+
+.sidebar-burger-btn i {
+    width: 20px;
+    text-align: center;
+    font-size: 16px;
+    flex-shrink: 0;
+}
+
+.sidebar-burger-btn:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-tertiary);
 }
 
 .nav-btn {
@@ -183,15 +233,56 @@ body {
     display: flex;
     align-items: center;
     gap: 12px;
-    transition: var(--transition);
+    transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
     width: 100%;
     text-align: left;
     position: relative;
+    overflow: hidden;
+}
+
+.nav-btn i {
+    width: 20px;
+    text-align: center;
+    font-size: 16px;
+    flex-shrink: 0;
+}
+
+.nav-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 1;
+    max-width: 170px;
+    transition: opacity 0.2s ease, max-width 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nav-badge {
+    transition: opacity 0.2s ease, transform 0.25s ease;
+    white-space: nowrap;
+}
+
+.dashboard-grid.sidebar-minimized .sidebar-burger-btn,
+.dashboard-grid.sidebar-minimized .nav-btn {
+    justify-content: center;
+    padding: 12px 0;
+    gap: 0;
+}
+
+.dashboard-grid.sidebar-minimized .nav-label,
+.dashboard-grid.sidebar-minimized .nav-badge {
+    opacity: 0;
+    max-width: 0;
+    width: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden;
+    pointer-events: none;
+    display: none !important;
 }
 
 .nav-btn:hover {
     color: var(--text-primary);
-    background-color: rgba(255, 255, 255, 0.03);
+    background-color: var(--bg-tertiary);
 }
 
 .nav-btn.active {
@@ -210,6 +301,14 @@ body {
     border-radius: 10px;
     font-family: var(--font-mono);
     font-weight: bold;
+    transition: all 0.25s ease;
+}
+
+.dashboard-grid.sidebar-minimized .badge-count {
+    top: 4px;
+    right: 6px;
+    padding: 1px 4px;
+    font-size: 9px;
 }
 
 /* Content viewports */
@@ -244,10 +343,16 @@ body {
 /* Command map grids */
 .map-layout-grid {
     display: grid;
-    grid-template-columns: 1fr 300px;
-    gap: 20px;
+    grid-template-columns: 1fr;
+    gap: 0;
     height: 100%;
     min-height: 0;
+    transition: grid-template-columns 0.3s cubic-bezier(0.16, 1, 0.3, 1), gap 0.3s ease;
+}
+
+.map-layout-grid.has-selected-incident {
+    grid-template-columns: 1fr 310px;
+    gap: 20px;
 }
 
 .map-layout-grid>* {
@@ -274,24 +379,6 @@ body {
     background-color: var(--bg-primary) !important;
 }
 
-.legend-panel {
-    background-color: var(--bg-secondary);
-    border-top: 1px solid var(--border-color);
-    padding: 12px 20px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 16px;
-    font-size: 11px;
-    color: var(--text-secondary);
-    font-weight: 500;
-}
-
-.legend-panel span {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-
 /* Sidebars selection panel */
 .details-sidebar {
     display: flex;
@@ -299,6 +386,22 @@ body {
     gap: 20px;
     overflow-y: auto;
     height: 100%;
+    animation: fadeSlideInRight 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.details-sidebar.hidden {
+    display: none !important;
+}
+
+@keyframes fadeSlideInRight {
+    from {
+        opacity: 0;
+        transform: translateX(14px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
 }
 
 .sidebar-card {

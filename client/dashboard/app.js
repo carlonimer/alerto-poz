@@ -49,6 +49,33 @@ class CommandDashboard {
     }
 
     initDOM() {
+        // Sidebar Burger Menu toggle (persisted across all account types)
+        const dashMain = document.getElementById("dash-main");
+        const btnSidebarToggle = document.getElementById("btn-sidebar-toggle");
+        if (dashMain && localStorage.getItem("alerto_sidebar_minimized") === "1") {
+            dashMain.classList.add("sidebar-minimized");
+        }
+        if (btnSidebarToggle && dashMain) {
+            btnSidebarToggle.addEventListener("click", () => {
+                const isMin = dashMain.classList.toggle("sidebar-minimized");
+                localStorage.setItem("alerto_sidebar_minimized", isMin ? "1" : "0");
+                [60, 180, 320].forEach(delay => {
+                    setTimeout(() => {
+                        if (this.map) this.map.invalidateSize();
+                        if (this.floodDrawMap) this.floodDrawMap.invalidateSize();
+                        if (this.pieChartInstance) this.pieChartInstance.reflow();
+                    }, delay);
+                });
+            });
+        }
+
+        const btnCloseIncidentPanel = document.getElementById("btn-close-incident-panel");
+        if (btnCloseIncidentPanel) {
+            btnCloseIncidentPanel.addEventListener("click", () => {
+                this.deselectIncident();
+            });
+        }
+
         // Tab buttons toggles
         this.tabBtns = document.querySelectorAll(".sidebar-nav .nav-btn");
         this.panes = document.querySelectorAll(".dashboard-viewport .tab-pane");
@@ -68,38 +95,9 @@ class CommandDashboard {
                 
                 if (tabId === 'map' && this.map) {
                     setTimeout(() => this.map.invalidateSize(), 100);
-                    // If user manually clicked the Command Map tab, show all markers and clear selection
+                    // If user manually clicked the Command Map tab, deselect incident and hide management panels
                     if (e && e.isTrusted) {
-                        this.selectedIncident = null;
-                        const detailsBox = document.getElementById("incident-details-box");
-                        if (detailsBox) {
-                            detailsBox.innerHTML = `
-                                <div class="text-center text-muted" style="margin-top: 40px; font-style: italic;">
-                                    Select an incident from Active Logs to manage.
-                                </div>
-                            `;
-                        }
-                        
-                        // Restore only 'new' (Pending) markers and set their icons to default
-                        Object.entries(this.incidentMarkers).forEach(([id, m]) => {
-                            const incident = this.incidents.find(i => i.id === id);
-                            if (incident && (incident.status === 'pending' || incident.status === 'new')) {
-                                if (!this.map.hasLayer(m)) {
-                                    m.addTo(this.map);
-                                }
-                                const defaultIcon = L.divIcon({
-                                    className: 'incident-pin',
-                                    html: '<div style="color: #ef4444; font-size: 32px; text-shadow: 0 3px 5px rgba(0,0,0,0.5); text-align: center;"><i class="fa-solid fa-location-dot"></i></div>',
-                                    iconAnchor: [11, 32],
-                                    popupAnchor: [0, -32]
-                                });
-                                m.setIcon(defaultIcon);
-                            } else {
-                                if (this.map.hasLayer(m)) {
-                                    this.map.removeLayer(m);
-                                }
-                            }
-                        });
+                        this.deselectIncident();
                     }
                 }
                 
@@ -686,16 +684,7 @@ class CommandDashboard {
                         delete this.incidentMarkers[incident.id];
                     }
                     if (this.selectedIncident && this.selectedIncident.id === incident.id) {
-                        this.selectedIncident = null;
-                        if (incident.status === 'cancelled') {
-                            document.getElementById("incident-details-box").innerHTML = `
-                                <p style="color:var(--danger); text-align:center;"><i class="fa-solid fa-ban"></i> Incident ${incident.id} Cancelled</p>
-                            `;
-                        } else {
-                            document.getElementById("incident-details-box").innerHTML = `
-                                <p style="color:var(--success); text-align:center;"><i class="fa-solid fa-circle-check"></i> Incident ${incident.id} Resolved</p>
-                            `;
-                        }
+                        this.deselectIncident();
                     }
                 } else {
                     const marker = this.incidentMarkers[incident.id];
@@ -952,6 +941,97 @@ class CommandDashboard {
 
     
 
+    showIncidentManagementPanels() {
+        const detailsSidebar = document.getElementById("details-sidebar");
+        const mapGrid = document.getElementById("map-layout-grid") || document.querySelector(".map-layout-grid");
+        if (detailsSidebar) detailsSidebar.classList.remove("hidden");
+        if (mapGrid) mapGrid.classList.add("has-selected-incident");
+        [60, 180, 320].forEach(delay => {
+            setTimeout(() => {
+                if (this.map) this.map.invalidateSize();
+            }, delay);
+        });
+    }
+
+    deselectIncident() {
+        this.selectedIncident = null;
+
+        const detailsSidebar = document.getElementById("details-sidebar");
+        const mapGrid = document.getElementById("map-layout-grid") || document.querySelector(".map-layout-grid");
+        const chatCard = document.getElementById("dispatcher-chat-card") || document.querySelector(".sidebar-card.chat-card");
+        const chatContainer = document.getElementById("dispatcher-chat-container");
+        const btnMaxChat = document.getElementById("btn-maximize-chat");
+
+        if (mapGrid && mapGrid.classList.contains("chat-workspace-mode")) {
+            mapGrid.classList.remove("chat-workspace-mode");
+            if (chatCard && chatContainer) chatCard.appendChild(chatContainer);
+            if (btnMaxChat) {
+                const icon = btnMaxChat.querySelector("i");
+                if (icon) {
+                    icon.classList.remove("fa-compress");
+                    icon.classList.add("fa-expand");
+                }
+            }
+        }
+
+        if (chatContainer) chatContainer.style.display = "none";
+        if (chatCard) chatCard.style.display = "none";
+        if (detailsSidebar) detailsSidebar.classList.add("hidden");
+        if (mapGrid) mapGrid.classList.remove("has-selected-incident");
+
+        if (this.statusSelector) this.statusSelector.disabled = true;
+        if (this.unitSelector) {
+            this.unitSelector.innerHTML = '<option value="">-- No Incident Selected --</option>';
+            this.unitSelector.disabled = true;
+        }
+        if (this.vehicleSelector) {
+            this.vehicleSelector.innerHTML = '<option value="">-- No Incident Selected --</option>';
+            this.vehicleSelector.disabled = true;
+        }
+        if (this.dispatchBtn) this.dispatchBtn.disabled = true;
+
+        const detailsBox = document.getElementById("incident-details-box");
+        if (detailsBox) {
+            detailsBox.innerHTML = `
+                <i class="fa-solid fa-location-crosshairs"></i>
+                <p>Select an incident marker from the map or logs list to manage dispatcher controls.</p>
+            `;
+        }
+
+        if (this.map) {
+            this.map.closePopup();
+            Object.entries(this.incidentMarkers).forEach(([id, m]) => {
+                const incident = this.incidents.find(i => i.id === id);
+                if (!incident) return;
+                const stLower = (incident.status || '').toLowerCase();
+                const isBrgyActive = this.user && this.user.type === 'barangay_admin' && ['pending', 'new', 'acknowledged', 'dispatching'].includes(stLower);
+                if (stLower === 'pending' || stLower === 'new' || isBrgyActive) {
+                    if (!this.map.hasLayer(m)) {
+                        m.addTo(this.map);
+                    }
+                    const color = stLower === 'new' ? '#ef4444' : '#f59e0b';
+                    const defaultIcon = L.divIcon({
+                        className: `incident-pin inc-${incident.id}`,
+                        html: `<div style="color: ${color}; font-size: 32px; text-shadow: 0 3px 5px rgba(0,0,0,0.5); text-align: center;"><i class="fa-solid fa-location-dot"></i></div>`,
+                        iconAnchor: [11, 32],
+                        popupAnchor: [0, -32]
+                    });
+                    m.setIcon(defaultIcon);
+                } else {
+                    if (this.map.hasLayer(m)) {
+                        this.map.removeLayer(m);
+                    }
+                }
+            });
+        }
+
+        [60, 180, 320].forEach(delay => {
+            setTimeout(() => {
+                if (this.map) this.map.invalidateSize();
+            }, delay);
+        });
+    }
+
     initMap() {
         if (this.map) return;
 
@@ -1031,6 +1111,12 @@ class CommandDashboard {
         
         const marker = L.marker([inc.lat, inc.lng], { icon: pinIcon })
             .bindPopup(`<b>${(inc.category || 'Draft').toUpperCase()} INCIDENT</b><br>${inc.details}${manageBtnHTML}`);
+
+        marker.on('click', () => {
+            if (inc.status !== 'resolved' && inc.status !== 'cancelled' && inc.status !== 'closed') {
+                this.selectIncidentForDispatch(inc.id);
+            }
+        });
             
         if (this.selectedIncident) {
             if (this.selectedIncident.id === inc.id) {
@@ -1081,6 +1167,7 @@ class CommandDashboard {
         if (!inc) return;
 
         this.selectedIncident = inc;
+        this.showIncidentManagementPanels();
         
         const detailsContainer = document.getElementById("incident-details-box");
         const time = new Date(inc.createdAt).toLocaleTimeString();
@@ -1379,6 +1466,8 @@ class CommandDashboard {
         
         if (!chatContainer || !chatFeed) return;
 
+        const chatCard = document.getElementById("dispatcher-chat-card");
+        if (chatCard) chatCard.style.display = "block";
         chatContainer.style.display = "flex";
         
         const isClosed = inc.status === 'resolved' || inc.status === 'cancelled';
@@ -1696,10 +1785,16 @@ class CommandDashboard {
                 const statusLabel = statusLabelMap[(status || '').toLowerCase()] || status;
                 await this.postAutomatedOfficialMessage(`[Status Update] Emergency report status updated to "${statusLabel}" by Barangay ${this.user.barangay} Officials.`);
 
-                this.selectIncidentForDispatch(this.selectedIncident.id);
+                if (['resolved', 'closed', 'cancelled'].includes((status || '').toLowerCase())) {
+                    this.deselectIncident();
+                } else {
+                    this.selectIncidentForDispatch(this.selectedIncident.id);
+                }
                 this.renderLogsTable();
                 this.renderHistoryRecords();
                 this.updateAnalytics();
+            } else if (res.ok && ['resolved', 'closed', 'cancelled'].includes((status || '').toLowerCase())) {
+                this.deselectIncident();
             }
 
             alert('Incident updated successfully.');
@@ -4005,7 +4100,11 @@ function initAuthGateway() {
                     // Rename Incident Logs tab to Emergency Reports for Barangay Account
                     const logsTab = document.querySelector(".nav-btn[data-tab='logs']");
                     if (logsTab) {
-                        logsTab.innerHTML = `<i class="fa-solid fa-file-shield"></i> Emergency Reports`;
+                        logsTab.setAttribute("title", "Emergency Reports");
+                        const iconEl = logsTab.querySelector("i");
+                        if (iconEl) iconEl.className = "fa-solid fa-file-shield";
+                        const labelEl = logsTab.querySelector(".nav-label");
+                        if (labelEl) labelEl.textContent = "Emergency Reports";
                     }
                     const logsHeading = document.querySelector("#pane-logs .pane-header h3");
                     if (logsHeading) {
