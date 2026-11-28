@@ -1754,6 +1754,32 @@ class CitizenMobileClient {
                 this.responders = db.responders;
                 this.updateRespondersOnMap();
             }
+            if (db && Array.isArray(db.flood_zones)) {
+                this.flood_zones = db.flood_zones.filter(z => (z.status || 'active') === 'active');
+                this.updateFloodZonesOnMap();
+            }
+        });
+
+        this.socket.on('flood-zone-updated', (data) => {
+            if (data && Array.isArray(data.flood_zones)) {
+                this.flood_zones = data.flood_zones.filter(z => (z.status || 'active') === 'active');
+            } else if (data && data.floodZone) {
+                if (!this.flood_zones) this.flood_zones = [];
+                const idx = this.flood_zones.findIndex(z => z.id === data.floodZone.id);
+                if (idx !== -1) this.flood_zones[idx] = data.floodZone;
+                else this.flood_zones.unshift(data.floodZone);
+            }
+            this.updateFloodZonesOnMap();
+        });
+
+        this.socket.on('barangay-flood-alert', (data) => {
+            if (data && data.floodZone) {
+                if (!this.flood_zones) this.flood_zones = [];
+                const idx = this.flood_zones.findIndex(z => z.id === data.floodZone.id);
+                if (idx !== -1) this.flood_zones[idx] = data.floodZone;
+                else this.flood_zones.unshift(data.floodZone);
+                this.updateFloodZonesOnMap(data.floodZone.id);
+            }
         });
 
         this.socket.on('responder-updated', (responder) => {
@@ -1772,12 +1798,6 @@ class CitizenMobileClient {
 
         this.socket.on('broadcast-advisory', (data) => {
             this.receiveBroadcastAlert(data);
-        });
-
-        this.socket.on('new-incident-alert', (incident) => {
-            if (incident && incident.reporterId === 'HARDWARE-01') {
-                this.triggerHardwareEmergencyWarning(incident);
-            }
         });
 
         this.socket.on('chat-message-receive', (msg) => {
@@ -2983,6 +3003,101 @@ class CitizenMobileClient {
         }).addTo(this.homeMap);
 
         this.updateRespondersOnMap();
+        this.updateFloodZonesOnMap();
+        this.fetchInitialFloodZones();
+    }
+
+    async fetchInitialFloodZones() {
+        try {
+            const res = await fetch(`${SERVER_URL}/api/flood-zones`);
+            const data = await res.json();
+            if (data && data.success && Array.isArray(data.flood_zones)) {
+                this.flood_zones = data.flood_zones;
+                this.updateFloodZonesOnMap();
+            }
+        } catch (e) {}
+    }
+
+    updateFloodZonesOnMap(focusZoneId = null) {
+        if (!this.homeMap) return;
+        if (this.citizenFloodLayers) {
+            this.citizenFloodLayers.forEach(l => {
+                if (this.homeMap.hasLayer(l)) this.homeMap.removeLayer(l);
+            });
+        }
+        this.citizenFloodLayers = [];
+
+        const zones = this.flood_zones || [];
+        zones.forEach(zone => {
+            if (!zone || !Array.isArray(zone.coordinates) || zone.coordinates.length === 0) return;
+
+            const sev = (zone.severity || 'high').toLowerCase();
+            let color = '#ea580c', fillColor = '#f97316', sevLabel = 'High (Waist Deep)';
+            if (sev === 'critical') {
+                color = '#dc2626'; fillColor = '#ef4444'; sevLabel = 'Critical (Chest–Roof Deep)';
+            } else if (sev === 'moderate') {
+                color = '#ca8a04'; fillColor = '#eab308'; sevLabel = 'Moderate (Ankle–Knee Deep)';
+            }
+
+            let shapeLayer = null;
+            if (zone.shape_type === 'circle' && zone.coordinates[0] && zone.coordinates[0].length >= 2) {
+                shapeLayer = L.circle([Number(zone.coordinates[0][0]), Number(zone.coordinates[0][1])], {
+                    radius: Number(zone.radius) || 180,
+                    color,
+                    weight: 3,
+                    fillColor,
+                    fillOpacity: 0.38
+                });
+            } else if (zone.coordinates.length >= 3) {
+                shapeLayer = L.polygon(zone.coordinates, {
+                    color,
+                    weight: 3,
+                    fillColor,
+                    fillOpacity: 0.38
+                });
+            } else if (zone.coordinates.length >= 1) {
+                shapeLayer = L.circle([Number(zone.coordinates[0][0]), Number(zone.coordinates[0][1])], {
+                    radius: 120,
+                    color,
+                    weight: 3,
+                    fillColor,
+                    fillOpacity: 0.38
+                });
+            }
+
+            if (shapeLayer) {
+                const timeStr = new Date(zone.created_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                const popupHtml = `
+                    <div style="min-width:190px; font-family:inherit;">
+                        <div style="font-weight:800; color:${color}; font-size:13px; margin-bottom:3px;">
+                            🌊 FLOOD ALERT: Brgy. ${zone.barangay}
+                        </div>
+                        <div style="font-size:12px; font-weight:700; color:#0f172a; margin-bottom:4px;">
+                            📍 ${zone.location_label || `Barangay ${zone.barangay}`}
+                        </div>
+                        <div style="font-size:11px; color:#334155; margin-bottom:5px;">
+                            <b>Antas ng Baha:</b> ${sevLabel}
+                        </div>
+                        <div style="font-size:12px; color:#1e293b; background:#fff7ed; padding:6px 8px; border-radius:6px; border-left:3px solid ${color};">
+                            ${zone.description || 'Iwasan ang binabahang lugar.'}
+                        </div>
+                        <div style="font-size:10px; color:#64748b; margin-top:4px;">Updated: ${timeStr}</div>
+                    </div>
+                `;
+                shapeLayer.bindPopup(popupHtml);
+                shapeLayer.addTo(this.homeMap);
+                this.citizenFloodLayers.push(shapeLayer);
+
+                if (focusZoneId && zone.id === focusZoneId) {
+                    const cLat = zone.center_lat || (zone.coordinates[0] && zone.coordinates[0][0]);
+                    const cLng = zone.center_lng || (zone.coordinates[0] && zone.coordinates[0][1]);
+                    if (cLat && cLng) {
+                        this.homeMap.setView([Number(cLat), Number(cLng)], 16);
+                        shapeLayer.openPopup();
+                    }
+                }
+            }
+        });
     }
 
     transitionAppState(state) {
@@ -4614,50 +4729,6 @@ Stay calm and provide clear updates.`;
             this.responderMarker = null;
         }
         this.assignedResponderUnit = null;
-    }
-
-    triggerHardwareEmergencyWarning(incident) {
-        const now = new Date();
-        const timeString = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-        const dateString = now.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-        const dateTimeStr = `(${timeString}, ${dateString})`;
-
-        this.pushToastHeader.textContent = "⚠️ EXTREME EMERGENCY ALERT: IMMEDIATE PREPAREDNESS";
-        this.pushToastBody.innerHTML = `ALERTO-POZ ${dateTimeStr}<br/><br/>MATAAS NA ANTAS NG BABALA: Pinapayuhan ang lahat ng residente ng Pozorrubio na agad na maghanda at manatiling alerto. Ihanda ang sapat na pagkain, inuming tubig, first aid kit, flashlight, baterya, gamot, mahahalagang dokumento, at iba pang emergency supplies. Iwasang pumunta sa mga lugar na maaaring maging delikado at patuloy na subaybayan ang mga opisyal na abiso ng lokal na awtoridad. Maging handa sa posibleng paglikas kung kinakailangan.`;
-        
-        const toast = this.pushToast;
-        if (toast) {
-            toast.style.background = "#ff0000";
-            toast.style.color = "#ffffff";
-            toast.classList.remove("hidden");
-            toast.style.animation = "pulse 0.5s infinite alternate";
-        }
-        
-        if (this.hardwareAlarmInterval) clearInterval(this.hardwareAlarmInterval);
-        
-        const speechText = `EXTREME EMERGENCY ALERT: IMMEDIATE PREPAREDNESS. ALERTO-POZ ${dateTimeStr}. MATAAS NA ANTAS NG BABALA: Pinapayuhan ang lahat ng residente ng Pozorrubio na agad na maghanda at manatiling alerto. Ihanda ang sapat na pagkain, inuming tubig, first aid kit, flashlight, baterya, gamot, mahahalagang dokumento, at iba pang emergency supplies. Iwasang pumunta sa mga lugar na maaaring maging delikado at patuloy na subaybayan ang mga opisyal na abiso ng lokal na awtoridad. Maging handa sa posibleng paglikas kung kinakailangan.`;
-
-        const triggerAlarms = () => {
-            if (navigator.vibrate) navigator.vibrate([1000, 500, 1000, 500, 1000]);
-            
-            if ('speechSynthesis' in window) {
-                if (!window.speechSynthesis.speaking) {
-                    const utterance = new SpeechSynthesisUtterance(speechText);
-                    utterance.lang = 'tl-PH';
-                    utterance.rate = 0.9;
-                    utterance.pitch = 1.1;
-                    utterance.volume = 1.0;
-                    window.speechSynthesis.speak(utterance);
-                }
-            }
-            
-            if (typeof this.playEmergencySiren === 'function') {
-                this.playEmergencySiren();
-            }
-        };
-
-        triggerAlarms();
-        this.hardwareAlarmInterval = setInterval(triggerAlarms, 4500);
     }
 
     receiveBroadcastAlert(broadcast) {

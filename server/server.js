@@ -360,6 +360,8 @@ async function getDBState() {
         await pool.query(`CREATE TABLE IF NOT EXISTS incident_events (id INT AUTO_INCREMENT PRIMARY KEY, incident_id VARCHAR(50), type VARCHAR(100), details TEXT, timestamp BIGINT)`);
         await pool.query(`CREATE TABLE IF NOT EXISTS map_settings (user_id INT PRIMARY KEY, map_type VARCHAR(50), live_location TINYINT(1), gps_enabled TINYINT(1), show_traffic TINYINT(1), show_disaster_zones TINYINT(1), show_evacuation_centers TINYINT(1), show_barangay_boundaries TINYINT(1), navigation_preference VARCHAR(50), notification_radius INT, emergency_alert_radius INT, auto_refresh TINYINT(1), dark_mode TINYINT(1), created_at BIGINT, updated_at BIGINT)`);
         await pool.query(`CREATE TABLE IF NOT EXISTS messages (id INT AUTO_INCREMENT PRIMARY KEY, incident_id VARCHAR(50) NOT NULL, sender_id VARCHAR(50) NOT NULL, sender_role VARCHAR(50) NOT NULL DEFAULT 'Citizen App', message_type VARCHAR(20) NOT NULL DEFAULT 'text', message_content TEXT NULL, media_url LONGTEXT NULL, client_message_id VARCHAR(100) NULL, timestamp BIGINT NOT NULL, INDEX(incident_id), INDEX(client_message_id))`);
+        await pool.query(`CREATE TABLE IF NOT EXISTS flood_zones (id VARCHAR(60) PRIMARY KEY, barangay VARCHAR(100) NOT NULL, shape_type VARCHAR(30) NOT NULL, coordinates LONGTEXT NOT NULL, radius DOUBLE NULL, severity VARCHAR(30) DEFAULT 'high', location_label VARCHAR(255) NULL, description TEXT NULL, created_by VARCHAR(100) NULL, status VARCHAR(30) DEFAULT 'active', created_at BIGINT NOT NULL)`);
+        await pool.query(`CREATE TABLE IF NOT EXISTS barangay_assistance_requests (id VARCHAR(60) PRIMARY KEY, barangay VARCHAR(100) NOT NULL, requested_by VARCHAR(100) NULL, incident_id VARCHAR(60) NULL, lat DOUBLE NULL, lng DOUBLE NULL, description TEXT NULL, status VARCHAR(30) DEFAULT 'Pending', created_at BIGINT NOT NULL)`);
         try { await pool.query("ALTER TABLE messages MODIFY COLUMN media_url LONGTEXT NULL"); } catch(e) {}
         try { await pool.query("ALTER TABLE messages ADD COLUMN client_message_id VARCHAR(100) NULL"); } catch(e) {}
         try { await pool.query("ALTER TABLE messages ADD COLUMN sender_role VARCHAR(50) NOT NULL DEFAULT 'Citizen App'"); } catch(e) {}
@@ -397,12 +399,25 @@ async function getDBState() {
         const [broadcasts] = await pool.query("SELECT * FROM broadcasts ORDER BY timestamp DESC");
         const [rescue_vehicles] = await pool.query("SELECT * FROM rescue_vehicles");
         const [water_devices] = await pool.query("SELECT * FROM water_devices");
-        return { users, incidents: parsedIncidents, responders, broadcasts, rescue_vehicles, water_devices };
+        let flood_zones = [];
+        try {
+            const [fzRows] = await pool.query("SELECT * FROM flood_zones WHERE status = 'active' ORDER BY created_at DESC");
+            flood_zones = fzRows.map(fz => {
+                let coords = fz.coordinates;
+                if (typeof coords === 'string') {
+                    try { coords = JSON.parse(coords); } catch (e) { coords = []; }
+                }
+                return { ...fz, coordinates: coords };
+            });
+        } catch (e) {}
+        return { users, incidents: parsedIncidents, responders, broadcasts, rescue_vehicles, water_devices, flood_zones };
     } else {
         const data = fs.readFileSync(JSON_DB_FILE, 'utf8');
         const parsed = JSON.parse(data);
         if (!parsed.incidents) parsed.incidents = parsed.emergencies || [];
         if (!parsed.messages) parsed.messages = [];
+        if (!parsed.flood_zones) parsed.flood_zones = [];
+        if (!parsed.barangay_assistance_requests) parsed.barangay_assistance_requests = [];
         return parsed;
     }
 }
@@ -4066,43 +4081,277 @@ app.post('/api/incidents', async (req, res) => {
     }
 });
 
-// Hardware Push Button Trigger Endpoint
+// Hardware Push Button Trigger Endpoint (ESP32 38-Pin + LA38-11M Push Button on GPIO 16)
 app.post('/api/hardware/trigger', async (req, res) => {
     try {
-        const { device_id, secret_token } = req.body;
+        const { device_id, secret_token, barangay } = req.body;
         
-        // 1. Hardcoded validation for the capstone demo device
+        // 1. Validation for the hardware device
         if (device_id !== 'ALERTO-DEMO-01' || secret_token !== 'demo_secret_key_123') {
             return res.status(401).json({ error: "Unauthorized Hardware Device." });
         }
 
         const ts = Date.now();
-        const broadcastId = `BC-${ts}`;
-        
-        const broadcastData = {
-            id: broadcastId,
-            title: '⚠️ EXTREME EMERGENCY ALERT: IMMEDIATE PREPAREDNESS',
-            category: 'warning',
-            message: 'MATAAS NA ANTAS NG BABALA: Pinapayuhan ang lahat ng residente ng Pozorrubio na agad na maghanda at manatiling alerto. Ihanda ang sapat na pagkain, inuming tubig, first aid kit, flashlight, baterya, gamot, mahahalagang dokumento, at iba pang emergency supplies. Iwasang pumunta sa mga lugar na maaaring maging delikado at patuloy na subaybayan ang mga opisyal na abiso ng lokal na awtoridad. Maging handa sa posibleng paglikas kung kinakailangan.',
-            timestamp: ts
+        const resolvedBarangay = normalizeBarangayName(barangay) || barangay || 'Buneg';
+
+        const triggerEvent = {
+            id: `HW-TRIG-${ts}`,
+            device_id,
+            barangay: resolvedBarangay,
+            timestamp: ts,
+            message: `Physical Emergency Push Button pressed in Barangay ${resolvedBarangay}`
         };
 
-        // 2. Add to broadcasts table
-        await saveBroadcast(broadcastData);
+        // Emit real-time trigger to Barangay & Command Center dashboards to open the Action & Flood Drawing Console
+        io.emit('barangay-hardware-button-pressed', triggerEvent);
 
-        // 3. Broadcast to all users
-        io.emit('broadcast-advisory', broadcastData);
+        console.log(`[HARDWARE TRIGGER] Barangay ${resolvedBarangay} Button pressed by ${device_id} at ${new Date().toISOString()}`);
 
-        // 4. Force a state refresh for dashboards
-        const dbState = await getDBState();
-        io.emit('init-state', dbState);
-
-        console.log(`[HARDWARE TRIGGER] Extreme Emergency Broadcast fired by ${device_id} at ${new Date().toISOString()}`);
-
-        res.status(200).json({ success: true, message: 'Extreme Emergency Broadcast Triggered Successfully', broadcastId });
+        res.status(200).json({
+            success: true,
+            message: `Barangay ${resolvedBarangay} Hardware Button Triggered Successfully`,
+            barangay: resolvedBarangay,
+            trigger: triggerEvent
+        });
     } catch (e) {
         console.error("Hardware trigger error:", e);
         res.status(500).json({ error: e.message });
+    }
+});
+
+// Get Active Flood Zones
+app.get('/api/flood-zones', async (req, res) => {
+    try {
+        const state = await getDBState();
+        const activeZones = (state.flood_zones || []).filter(z => (z.status || 'active') === 'active');
+        res.json({ success: true, flood_zones: activeZones });
+    } catch (e) {
+        res.status(500).json({ success: false, error: e.message });
+    }
+});
+
+// Submit Barangay Emergency Backup Request & Drawn Flood Zone Alert for Kabarangay
+app.post('/api/barangay/flood-alert', async (req, res) => {
+    try {
+        const {
+            barangay,
+            sendBackupToMdrrmo,
+            sendAlertToKabarangay,
+            shapeType,
+            coordinates,
+            radius,
+            severity,
+            locationLabel,
+            description,
+            requestedBy
+        } = req.body;
+
+        const resolvedBarangay = normalizeBarangayName(barangay) || barangay || 'Buneg';
+        const officialName = requestedBy || `Barangay ${resolvedBarangay} Official`;
+        const ts = Date.now();
+
+        const sevMap = {
+            moderate: 'Moderate (Ankle–Knee Deep)',
+            high: 'High (Waist Deep - Evacuate Low-Lying Areas)',
+            critical: 'Critical (Chest–Roof Deep - Immediate Rescue Needed)'
+        };
+        const sevKey = ['moderate', 'high', 'critical'].includes((severity || '').toLowerCase()) ? severity.toLowerCase() : 'high';
+        const sevLabel = sevMap[sevKey];
+
+        // Compute centroid lat/lng from drawn shape coordinates or fallback to Barangay coordinates
+        let centerLat = 16.1187;
+        let centerLng = 120.5668;
+        if (barangayService && Array.isArray(barangayService.barangaysData)) {
+            const bMatch = barangayService.barangaysData.find(b => b.name.toLowerCase() === resolvedBarangay.toLowerCase());
+            if (bMatch && bMatch.lat && bMatch.lng) {
+                centerLat = Number(bMatch.lat);
+                centerLng = Number(bMatch.lng);
+            }
+        }
+
+        let validCoords = Array.isArray(coordinates) ? coordinates : [];
+        if (validCoords.length > 0) {
+            if (shapeType === 'circle' && validCoords[0] && validCoords[0].length === 2) {
+                centerLat = Number(validCoords[0][0]) || centerLat;
+                centerLng = Number(validCoords[0][1]) || centerLng;
+            } else {
+                let sumLat = 0, sumLng = 0, count = 0;
+                validCoords.forEach(pt => {
+                    if (Array.isArray(pt) && pt.length >= 2 && !isNaN(pt[0]) && !isNaN(pt[1])) {
+                        sumLat += Number(pt[0]);
+                        sumLng += Number(pt[1]);
+                        count++;
+                    }
+                });
+                if (count > 0) {
+                    centerLat = sumLat / count;
+                    centerLng = sumLng / count;
+                }
+            }
+        }
+
+        const locText = (locationLabel || '').trim() || `Barangay ${resolvedBarangay}`;
+        const descText = (description || '').trim() || `Babala sa Baha sa ${locText} (${sevLabel}). Mag-ingat at umiwas sa binabahang lugar.`;
+
+        let savedFloodZone = null;
+        if (shapeType && shapeType !== 'none' && validCoords.length > 0) {
+            savedFloodZone = {
+                id: `FLOOD-${ts}`,
+                barangay: resolvedBarangay,
+                shape_type: shapeType,
+                coordinates: validCoords,
+                radius: shapeType === 'circle' ? (Number(radius) || 180) : null,
+                severity: sevKey,
+                severity_label: sevLabel,
+                location_label: locText,
+                description: descText,
+                created_by: officialName,
+                status: 'active',
+                created_at: ts,
+                center_lat: centerLat,
+                center_lng: centerLng
+            };
+
+            if (useMySQL && pool) {
+                await pool.query(
+                    "INSERT INTO flood_zones (id, barangay, shape_type, coordinates, radius, severity, location_label, description, created_by, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)",
+                    [savedFloodZone.id, savedFloodZone.barangay, savedFloodZone.shape_type, JSON.stringify(savedFloodZone.coordinates), savedFloodZone.radius, savedFloodZone.severity, savedFloodZone.location_label, savedFloodZone.description, savedFloodZone.created_by, savedFloodZone.created_at]
+                );
+            } else {
+                const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
+                if (!db.flood_zones) db.flood_zones = [];
+                db.flood_zones.unshift(savedFloodZone);
+                fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
+            }
+        }
+
+        let createdRequest = null;
+        let createdIncident = null;
+        if (sendBackupToMdrrmo) {
+            const reqId = `BRGY-REQ-${ts}`;
+            const fullBackupDesc = `[FLOOD / HARDWARE BUTTON] ${locText} (${sevLabel}) — ${descText}`;
+            createdRequest = {
+                id: reqId,
+                barangay: resolvedBarangay,
+                requested_by: officialName,
+                incident_id: null,
+                lat: centerLat,
+                lng: centerLng,
+                description: fullBackupDesc,
+                status: 'Pending',
+                created_at: ts
+            };
+
+            // Also create a live incident report for MDRRMO Command Map & Active Logs
+            const incidentId = await generateUniqueTicketNumber();
+            createdRequest.incident_id = incidentId;
+            createdIncident = {
+                id: incidentId,
+                category: 'report',
+                details: `[BARANGAY ${resolvedBarangay.toUpperCase()} BACKUP REQUEST] ${fullBackupDesc}`,
+                lat: centerLat,
+                lng: centerLng,
+                reporter: officialName,
+                reporterPhone: 'BRGY-BUTTON',
+                createdAt: ts,
+                networkReceivedAt: ts,
+                barangay: resolvedBarangay,
+                address: locText,
+                status: 'pending',
+                assigned_agency: 'MDRRMO'
+            };
+
+            await addIncident(createdIncident);
+
+            if (useMySQL && pool) {
+                try {
+                    await pool.query(
+                        "INSERT INTO barangay_assistance_requests (id, barangay, requested_by, incident_id, lat, lng, description, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        [reqId, resolvedBarangay, officialName, incidentId, centerLat, centerLng, fullBackupDesc, ts]
+                    );
+                } catch (e) {}
+            } else {
+                const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
+                if (!db.barangay_assistance_requests) db.barangay_assistance_requests = [];
+                db.barangay_assistance_requests.unshift(createdRequest);
+                fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
+            }
+
+            io.emit('barangay-assistance-request', createdRequest);
+            io.emit('new-incident-alert', createdIncident);
+        }
+
+        let createdBroadcast = null;
+        if (sendAlertToKabarangay) {
+            const broadcastCategory = sevKey === 'critical' ? 'evacuate' : 'warning';
+            createdBroadcast = {
+                id: `BC-FLOOD-${ts}`,
+                title: `🌊 FLOOD ALERT: BRGY. ${resolvedBarangay.toUpperCase()} (${locText})`,
+                category: broadcastCategory,
+                barangay: resolvedBarangay,
+                location_label: locText,
+                severity: sevKey,
+                severity_label: sevLabel,
+                lat: centerLat,
+                lng: centerLng,
+                flood_zone_id: savedFloodZone ? savedFloodZone.id : null,
+                message: `BABALA SA MGA KABARANGAY SA BRGY. ${resolvedBarangay.toUpperCase()}: May naitalang baha sa ${locText} [Antas: ${sevLabel}]. ${descText} Tingnan ang mapa sa Alerto-Poz app para makita ang eksaktong sakop ng baha.`,
+                timestamp: ts
+            };
+
+            await saveBroadcast(createdBroadcast);
+            io.emit('broadcast-advisory', createdBroadcast);
+            io.emit('barangay-flood-alert', {
+                broadcast: createdBroadcast,
+                floodZone: savedFloodZone,
+                barangay: resolvedBarangay
+            });
+        }
+
+        const dbState = await getDBState();
+        if (savedFloodZone) {
+            io.emit('flood-zone-updated', {
+                floodZone: savedFloodZone,
+                flood_zones: dbState.flood_zones || []
+            });
+        }
+        io.emit('init-state', dbState);
+
+        res.json({
+            success: true,
+            floodZone: savedFloodZone,
+            assistanceRequest: createdRequest,
+            incident: createdIncident,
+            broadcast: createdBroadcast
+        });
+    } catch (e) {
+        console.error("Barangay flood alert error:", e);
+        res.status(500).json({ success: false, error: e.message });
+    }
+});
+
+// Delete / Resolve a Flood Zone
+app.delete('/api/barangay/flood-alert/:id', async (req, res) => {
+    try {
+        const zoneId = req.params.id;
+        if (useMySQL && pool) {
+            await pool.query("UPDATE flood_zones SET status = 'resolved' WHERE id = ?", [zoneId]);
+        } else {
+            const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
+            if (Array.isArray(db.flood_zones)) {
+                db.flood_zones = db.flood_zones.filter(z => z.id !== zoneId);
+                fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
+            }
+        }
+        const dbState = await getDBState();
+        io.emit('flood-zone-updated', {
+            deletedId: zoneId,
+            flood_zones: dbState.flood_zones || []
+        });
+        io.emit('init-state', dbState);
+        res.json({ success: true, id: zoneId });
+    } catch (e) {
+        res.status(500).json({ success: false, error: e.message });
     }
 });
 

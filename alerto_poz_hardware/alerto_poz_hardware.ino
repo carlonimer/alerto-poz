@@ -3,19 +3,27 @@
 
 // ==========================================
 // ALERTO-POZ HARDWARE CONFIGURATION
+// (ESP32 38-Pin + LA38-11M Momentary Push Button)
+// ==========================================
+// WIRING GUIDE (LA38-11M Green "NO" Block -> ESP32 38-Pin):
+// - Terminal 3 (NO - Green side) -> ESP32 GND
+// - Terminal 4 (NO - Green side) -> ESP32 GPIO 16 (labeled 16 / G16 / RX2)
 // ==========================================
 
 // 1. PALITAN ITO NG WIFI NAME AT PASSWORD NIYO:
 const char* ssid = "alerto";
 const char* password = "12345678";
 
-// 2. PALITAN ITO NG IP ADDRESS NG NODE.JS BACKEND MO
+// 2. BARANGAY NA NAKA-ASSIGN SA BUTTON NA ITO:
+const char* barangayName = "Buneg";
+
+// 3. PALITAN ITO NG URL NG NODE.JS BACKEND MO:
 // Halimbawa: "https://alerto-poz.onrender.com/api/hardware/trigger"
 const String serverName = "https://alerto-poz.onrender.com/api/hardware/trigger";
 
 // ==========================================
 
-const int buttonPin = 16; // GPIO 16 (P16)
+const int buttonPin = 16; // GPIO 16 (nakatatak na 16, G16, o RX2 sa ESP32 38-Pin)
 int buttonState = HIGH;      // current state of the button
 int lastButtonState = HIGH;  // previous state of the button
 
@@ -26,12 +34,14 @@ unsigned long debounceDelay = 50;
 void setup() {
   Serial.begin(115200);
   
-  // Gamitin ang internal PULLUP resistor para sa GPIO 4
+  // Gamitin ang internal PULLUP resistor ng ESP32 para sa GPIO 16 (hindi na kailangan ng resistor)
   pinMode(buttonPin, INPUT_PULLUP);
 
   // Connect to Wi-Fi
-  WiFi.begin("alerto", "12345678");
-  Serial.println("ALERTO-POZ Hardware System Booting...");
+  WiFi.begin(ssid, password);
+  Serial.println("ALERTO-POZ Barangay Hardware System Booting...");
+  Serial.print("Assigned Barangay: ");
+  Serial.println(barangayName);
   Serial.print("Connecting to WiFi: ");
   Serial.println(ssid);
   
@@ -79,7 +89,7 @@ void sendAlertToBackend() {
     http.addHeader("Content-Type", "application/json");
 
     // Payload (Kung ano ang ipapadala natin sa server)
-    String httpRequestData = "{\"device_id\":\"ALERTO-DEMO-01\",\"secret_token\":\"demo_secret_key_123\",\"type\":\"Hardware Emergency\"}";           
+    String httpRequestData = String("{\"device_id\":\"ALERTO-DEMO-01\",\"secret_token\":\"demo_secret_key_123\",\"barangay\":\"") + barangayName + "\",\"type\":\"Barangay Hardware Button\"}";           
 
     // I-send ang POST request
     int httpResponseCode = http.POST(httpRequestData);

@@ -1140,22 +1140,184 @@
           </div>
         </div>
 
-        <!-- Pane 8: Barangay Assistance (Barangay Admin view) -->
+        <!-- Pane 8: Barangay Assistance & Flood Zone Drawing Console (Barangay Admin view) -->
         <div class="tab-pane" id="pane-brgy_assist">
-          <div class="pane-header">
-            <h2><i class="fa-solid fa-truck-fast"></i> Request MDRRMO Backup</h2>
-            <p style="color: var(--text-secondary); margin-top: 5px;">Use this ONLY when your barangay has NO available responders for an active incident.</p>
-          </div>
-          <div style="max-width: 600px; margin: 30px auto; background: var(--bg-card); padding: 30px; border-radius: 12px; border: 1px solid var(--border-color);">
-            <form id="brgy-assist-form">
-              <div class="form-group" style="margin-bottom: 20px;">
-                <label style="display: block; margin-bottom: 10px; color: var(--text-primary); font-weight: 500;">Reason for backup / Incident Details</label>
-                <textarea id="brgy-assist-desc" rows="5" required style="width: 100%; padding: 12px; border-radius: 8px; background: var(--bg-body); border: 1px solid var(--border-color); color: var(--text-primary); font-family: inherit; resize: vertical;"></textarea>
-              </div>
-              <button type="submit" class="action-btn accept-btn" style="width: 100%; padding: 15px; font-size: 1.1em; background: #e74c3c; border-radius: 8px; font-weight: 600;">
-                <i class="fa-solid fa-triangle-exclamation"></i> SEND EMERGENCY ASSISTANCE REQUEST
+          <div class="pane-header" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+            <div>
+              <h2 style="margin: 0; display: flex; align-items: center; gap: 10px; color: var(--text-primary);">
+                <i class="fa-solid fa-house-flood-water" style="color: #ef4444;"></i>
+                <span>Barangay Emergency Button: MDRRMO Backup &amp; Flood Zone Map Tool</span>
+              </h2>
+              <p style="color: var(--text-secondary); margin: 4px 0 0 0; font-size: 13px;">
+                Triggered automatically when your physical <strong>ESP32 Push Button (GPIO 16)</strong> is pressed, or manually anytime. Draw the exact flooded zone on the map to alert kabarangays and request MDRRMO backup.
+              </p>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <button type="button" id="btn-simulate-esp32-trigger" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 12px; font-weight: 700; border: 1px solid #ef4444; color: #ef4444; background: rgba(239,68,68,0.06); border-radius: 8px; cursor: pointer;">
+                <i class="fa-solid fa-circle-dot"></i> Test / Simulate ESP32 Button (GPIO 16)
               </button>
-            </form>
+            </div>
+          </div>
+
+          <!-- Hardware Trigger Live Alert Banner -->
+          <div id="brgy-hw-trigger-banner" class="hidden" style="margin-bottom: 18px; padding: 14px 18px; border-radius: 12px; background: linear-gradient(135deg, #991b1b 0%, #dc2626 100%); color: #ffffff; display: flex; align-items: center; justify-content: space-between; gap: 14px; box-shadow: 0 6px 20px rgba(220, 38, 38, 0.35);">
+            <div style="display: flex; align-items: center; gap: 12px;">
+              <div style="width: 42px; height: 42px; border-radius: 10px; background: rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0;">
+                <i class="fa-solid fa-bell"></i>
+              </div>
+              <div>
+                <div style="font-weight: 800; font-size: 15px; letter-spacing: 0.3px;">🚨 ESP32 EMERGENCY PUSH BUTTON PRESSED (GPIO 16)!</div>
+                <div id="brgy-hw-trigger-subtext" style="font-size: 12px; opacity: 0.92; margin-top: 2px;">
+                  Draw or mark the flooded area on the map below, select your action options (MDRRMO Backup &amp; Kabarangay Flood Alert), and click Send.
+                </div>
+              </div>
+            </div>
+            <button type="button" onclick="document.getElementById('brgy-hw-trigger-banner').classList.add('hidden')" style="background: rgba(255,255,255,0.18); border: none; color: white; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; font-size: 16px;">&times;</button>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1.35fr 1fr; gap: 20px; align-items: start;">
+            <!-- LEFT: Interactive Flood Zone Drawing / Snippet Map -->
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 14px; padding: 16px; box-shadow: 0 2px 12px rgba(0,0,0,0.04);">
+              <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                <div>
+                  <h3 style="margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+                    <i class="fa-solid fa-draw-polygon" style="color: #2563eb;"></i>
+                    <span>1. Draw / Mark Flooded Area on Map</span>
+                  </h3>
+                  <span style="font-size: 12px; color: var(--text-secondary);">Choose a drawing tool below, then draw on the map where the flood is located.</span>
+                </div>
+                <span id="flood-draw-status-pill" style="font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 20px; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;">
+                  Mode: Freehand Snippet Draw
+                </span>
+              </div>
+
+              <!-- Drawing Tools Toolbar -->
+              <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; padding: 10px; background: var(--bg-body); border-radius: 10px; border: 1px solid var(--border-color); align-items: center;">
+                <button type="button" class="flood-draw-tool-btn active" data-draw-mode="freehand" style="padding: 7px 12px; border-radius: 8px; border: 1.5px solid #2563eb; background: #2563eb; color: white; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                  <i class="fa-solid fa-pen-nib"></i> Freehand / Snippet Draw
+                </button>
+                <button type="button" class="flood-draw-tool-btn" data-draw-mode="polygon" style="padding: 7px 12px; border-radius: 8px; border: 1.5px solid var(--border-color); background: var(--bg-card); color: var(--text-primary); font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                  <i class="fa-solid fa-draw-polygon"></i> Polygon Points
+                </button>
+                <button type="button" class="flood-draw-tool-btn" data-draw-mode="circle" style="padding: 7px 12px; border-radius: 8px; border: 1.5px solid var(--border-color); background: var(--bg-card); color: var(--text-primary); font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                  <i class="fa-regular fa-circle-dot"></i> Circle Radius
+                </button>
+                <button type="button" class="flood-draw-tool-btn" data-draw-mode="pan" style="padding: 7px 12px; border-radius: 8px; border: 1.5px solid var(--border-color); background: var(--bg-card); color: var(--text-primary); font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                  <i class="fa-solid fa-hand"></i> Move Map
+                </button>
+                <button type="button" id="btn-clear-flood-shape" style="margin-left: auto; padding: 7px 12px; border-radius: 8px; border: 1px solid rgba(239,68,68,0.3); background: rgba(239,68,68,0.08); color: #dc2626; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                  <i class="fa-solid fa-trash-can"></i> Clear Shape
+                </button>
+              </div>
+
+              <!-- Radius Slider (Visible when Circle Radius mode is selected) -->
+              <div id="flood-circle-radius-box" class="hidden" style="margin-bottom: 12px; padding: 10px 14px; background: #f8fafc; border-radius: 8px; border: 1px solid var(--border-color); display: flex; align-items: center; gap: 12px;">
+                <label for="flood-circle-radius-input" style="font-size: 12px; font-weight: 600; color: var(--text-primary); white-space: nowrap;">
+                  Flood Radius: <span id="flood-circle-radius-val" style="color: #2563eb; font-weight: 800;">180m</span>
+                </label>
+                <input type="range" id="flood-circle-radius-input" min="40" max="1000" step="10" value="180" style="flex: 1; cursor: pointer;" />
+              </div>
+
+              <!-- Leaflet Map Container for Drawing Flood Zones -->
+              <div style="position: relative; border-radius: 12px; overflow: hidden; border: 2px solid var(--border-color);">
+                <div id="brgy-flood-draw-map" style="width: 100%; height: 430px; background: #e2e8f0;"></div>
+                <div id="flood-draw-helper-tip" style="position: absolute; bottom: 12px; left: 12px; right: 12px; z-index: 500; background: rgba(15, 23, 42, 0.86); color: white; padding: 8px 14px; border-radius: 8px; font-size: 12px; display: flex; align-items: center; justify-content: space-between; pointer-events: none;">
+                  <span><i class="fa-solid fa-circle-info" style="color: #38bdf8; margin-right: 6px;"></i> <span id="flood-draw-instruction-text">Hold left-click and drag on the map to draw/circle the flooded area.</span></span>
+                  <span id="flood-draw-coords-badge" style="font-weight: 700; color: #fde047;">No area drawn yet</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- RIGHT: Emergency Options (MDRRMO Backup + Kabarangay Alert) -->
+            <div style="display: flex; flex-direction: column; gap: 16px;">
+              <div style="background: var(--bg-card); padding: 20px; border-radius: 14px; border: 1px solid var(--border-color); box-shadow: 0 2px 12px rgba(0,0,0,0.04);">
+                <h3 style="margin: 0 0 14px 0; font-size: 15px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+                  <i class="fa-solid fa-sliders" style="color: #ef4444;"></i>
+                  <span>2. Select Emergency Actions &amp; Details</span>
+                </h3>
+
+                <form id="brgy-assist-form">
+                  <!-- Option Checkboxes -->
+                  <div style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px;">
+                    <label style="display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 10px; border: 1.5px solid #fecaca; background: #fef2f2; cursor: pointer;">
+                      <input type="checkbox" id="chk-send-mdrrmo-backup" checked style="margin-top: 3px; width: 17px; height: 17px; accent-color: #dc2626; cursor: pointer;" />
+                      <div>
+                        <div style="font-weight: 700; font-size: 13px; color: #991b1b;">
+                          <i class="fa-solid fa-truck-fast"></i> Send Emergency Assistance / Backup Request to MDRRMO
+                        </div>
+                        <div style="font-size: 11px; color: #b91c1c; margin-top: 2px;">
+                          Alerts MDRRMO Command Center immediately with your barangay's backup request and flooded map coordinates.
+                        </div>
+                      </div>
+                    </label>
+
+                    <label style="display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 10px; border: 1.5px solid #bfdbfe; background: #eff6ff; cursor: pointer;">
+                      <input type="checkbox" id="chk-alert-kabarangay-flood" checked style="margin-top: 3px; width: 17px; height: 17px; accent-color: #2563eb; cursor: pointer;" />
+                      <div>
+                        <div style="font-weight: 700; font-size: 13px; color: #1e40af;">
+                          <i class="fa-solid fa-bullhorn"></i> Alert Kabarangay &amp; Show Drawn Flood Zone on Citizen Map
+                        </div>
+                        <div style="font-size: 11px; color: #1d4ed8; margin-top: 2px;">
+                          Sends a live Flood Warning notification to residents and highlights the exact flooded shape on their map.
+                        </div>
+                      </div>
+                    </label>
+                  </div>
+
+                  <!-- Flood Severity Level -->
+                  <div class="form-group" style="margin-bottom: 14px;">
+                    <label style="display: block; margin-bottom: 6px; color: var(--text-primary); font-size: 12px; font-weight: 700;">Flood Water Level / Severity</label>
+                    <select id="brgy-flood-severity" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--bg-body); border: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 13px;">
+                      <option value="moderate">🟡 Moderate — Ankle to Knee Deep (Caution / Passable)</option>
+                      <option value="high" selected>🟠 High — Waist Deep (Evacuate Low-Lying Areas)</option>
+                      <option value="critical">🔴 Critical — Chest to Roof Deep (Immediate Rescue Needed)</option>
+                    </select>
+                  </div>
+
+                  <!-- Specific Purok / Sitio / Street -->
+                  <div class="form-group" style="margin-bottom: 14px;">
+                    <label style="display: block; margin-bottom: 6px; color: var(--text-primary); font-size: 12px; font-weight: 700;">Exact Flooded Location (Sitio / Purok / Street)</label>
+                    <input type="text" id="brgy-flood-location" placeholder="e.g. Sitio Centro / Purok 2 near Riverbank" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--bg-body); border: 1px solid var(--border-color); color: var(--text-primary); font-size: 13px;" required />
+                  </div>
+
+                  <!-- Quick Preset Templates -->
+                  <div style="margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px;">
+                    <button type="button" class="flood-preset-btn" data-preset="Mataas na baha sa kalsada at kabahayan. Kailangan ng rescue boat at evacuation backup mula sa MDRRMO. Pinapayuhan ang mga kabarangay na umiwas sa lugar at lumikas sa evacuation center." style="font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-body); color: var(--text-secondary); cursor: pointer;">
+                      🌊 Rising Flood + Rescue Backup
+                    </button>
+                    <button type="button" class="flood-preset-btn" data-preset="Hindi na madaanan ang kalsada dahil sa baha. Mag-ingat ang lahat ng kabarangay at gumamit ng alternatibong ruta." style="font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-body); color: var(--text-secondary); cursor: pointer;">
+                      🚧 Impassable Flooded Road
+                    </button>
+                    <button type="button" class="flood-preset-btn" data-preset="Agarangkailangan ng MDRRMO emergency backup at rescue team sa binabahang bahagi ng barangay." style="font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-body); color: var(--text-secondary); cursor: pointer;">
+                      🚨 Urgent MDRRMO Backup
+                    </button>
+                  </div>
+
+                  <!-- Description / Message -->
+                  <div class="form-group" style="margin-bottom: 16px;">
+                    <label style="display: block; margin-bottom: 6px; color: var(--text-primary); font-size: 12px; font-weight: 700;">Emergency Details &amp; Kabarangay Warning Message</label>
+                    <textarea id="brgy-assist-desc" rows="3" required placeholder="Ilagay ang detalye ng baha, sitwasyon, at babala para sa MDRRMO at mga kabarangay..." style="width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--bg-body); border: 1px solid var(--border-color); color: var(--text-primary); font-family: inherit; font-size: 13px; resize: vertical;"></textarea>
+                  </div>
+
+                  <button type="submit" class="action-btn accept-btn" style="width: 100%; padding: 14px; font-size: 14px; background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%); color: white; border: none; border-radius: 10px; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 14px rgba(220, 38, 38, 0.3);">
+                    <i class="fa-solid fa-paper-plane"></i> SEND MDRRMO BACKUP &amp; ALERT KABARANGAY
+                  </button>
+                </form>
+              </div>
+
+              <!-- Active Flood Zones List -->
+              <div style="background: var(--bg-card); padding: 16px 20px; border-radius: 14px; border: 1px solid var(--border-color);">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                  <h4 style="margin: 0; font-size: 13px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+                    <i class="fa-solid fa-water" style="color: #0284c7;"></i> Active Drawn Flood Zones
+                  </h4>
+                  <span id="active-flood-zones-count" style="font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 12px; background: #e0f2fe; color: #0369a1;">0 Active</span>
+                </div>
+                <div id="brgy-active-flood-zones-list" style="display: flex; flex-direction: column; gap: 8px; max-height: 180px; overflow-y: auto;">
+                  <div style="font-size: 12px; color: var(--text-muted); text-align: center; padding: 12px;">No active flood zones drawn yet.</div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 

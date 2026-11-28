@@ -24,6 +24,7 @@ class CommandDashboard {
         this.broadcasts = [];
         this.rescue_vehicles = [];
         this.water_devices = [];
+        this.flood_zones = [];
         
         this.selectedIncident = null;
         
@@ -31,6 +32,16 @@ class CommandDashboard {
         this.map = null;
         this.incidentMarkers = {};
         this.responderMarkers = {};
+        this.commandFloodZoneLayers = [];
+        this.floodDrawMap = null;
+        this.floodDrawExistingLayers = [];
+        this.floodDrawMode = 'freehand';
+        this.currentFloodDrawShapeType = 'none';
+        this.currentFloodDrawCoords = [];
+        this.currentFloodDrawRadius = 180;
+        this.currentFloodDrawLayer = null;
+        this.floodVertexMarkers = [];
+        this.isFreehandDrawing = false;
         
         this.initDOM();
         
@@ -121,8 +132,20 @@ class CommandDashboard {
                     this.loadWeatherStatus();
                     this.loadWeatherHistory();
                 }
+
+                if (tabId === 'brgy_assist') {
+                    setTimeout(() => {
+                        this.initFloodDrawMap();
+                        if (this.floodDrawMap) this.floodDrawMap.invalidateSize();
+                        this.renderActiveFloodZonesList();
+                    }, 80);
+                }
             });
         });
+
+        this.initFloodDrawControls();
+        window.dashDeleteFloodZone = (id) => this.deleteFloodZone(id);
+        window.dashFocusFloodZone = (id) => this.focusFloodZoneOnMap(id);
 
         // Weather Status Control bindings
         const btnRefreshWeather = document.getElementById("btn-refresh-weather");
@@ -521,6 +544,7 @@ class CommandDashboard {
             this.broadcasts = db.broadcasts;
             this.rescue_vehicles = db.rescue_vehicles || [];
             this.water_devices = db.water_devices || [];
+            this.flood_zones = (db.flood_zones || []).filter(z => (z.status || 'active') === 'active');
             
             this.renderAll();
         });
@@ -784,6 +808,25 @@ class CommandDashboard {
             this.handleWeatherUpdate(data);
         });
 
+        // Listen for ESP32 Barangay Hardware Push Button (GPIO 16) trigger
+        this.socket.on('barangay-hardware-button-pressed', (data) => {
+            this.handleHardwareButtonPressed(data);
+        });
+
+        // Listen for real-time drawn Flood Zone updates
+        this.socket.on('flood-zone-updated', (data) => {
+            if (data && Array.isArray(data.flood_zones)) {
+                this.flood_zones = data.flood_zones.filter(z => (z.status || 'active') === 'active');
+            } else if (data && data.floodZone) {
+                const idx = this.flood_zones.findIndex(z => z.id === data.floodZone.id);
+                if (idx !== -1) this.flood_zones[idx] = data.floodZone;
+                else this.flood_zones.unshift(data.floodZone);
+            }
+            this.renderFloodZonesOnCommandMap();
+            this.renderFloodZonesOnDrawMap();
+            this.renderActiveFloodZonesList();
+        });
+
         // Initial fetch of pending ID verifications count
         this.updatePendingIdCount();
 
@@ -869,6 +912,7 @@ class CommandDashboard {
 
         tbody.innerHTML = this.assistanceRequests.map(req => {
             const date = new Date(req.created_at || Date.now()).toLocaleString();
+            const hasCoords = req.lat && req.lng;
             return `
                 <tr>
                   <td>${date}</td>
@@ -877,7 +921,10 @@ class CommandDashboard {
                   <td>${req.description}</td>
                   <td><span class="status-pill status-${(req.status || 'pending').toLowerCase()}">${req.status || 'Pending'}</span></td>
                   <td>
-                    <button class="action-btn accept-btn" onclick="alert('Dispatching backup to ${req.barangay}...')">Dispatch Backup</button>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                      ${hasCoords ? `<button class="btn btn-secondary" style="padding: 6px 10px; font-size: 12px;" onclick="window.dashViewMapLocation(${req.lat}, ${req.lng}, '${req.incident_id || req.id}')"><i class="fa-solid fa-map-location-dot"></i> View Flood Area</button>` : ''}
+                      <button class="action-btn accept-btn" onclick="alert('Dispatching MDRRMO backup to Barangay ${req.barangay}...')">Dispatch Backup</button>
+                    </div>
                   </td>
                 </tr>
             `;
@@ -888,7 +935,10 @@ class CommandDashboard {
         this.initMap();
         if (this.map) {
             this.updateRespondersOnMap();
+            this.renderFloodZonesOnCommandMap();
         }
+        this.renderFloodZonesOnDrawMap();
+        this.renderActiveFloodZonesList();
         this.renderLogsTable();
         this.renderHistoryRecords();
         this.renderRespondersGrid();
@@ -2172,45 +2222,605 @@ class CommandDashboard {
         }
     }
 
+    getBarangayDefaultCenter() {
+        const brgyName = (this.user && this.user.barangay) ? String(this.user.barangay).trim().toLowerCase() : 'buneg';
+        if (window.POZORRUBIO_BARANGAYS && Array.isArray(window.POZORRUBIO_BARANGAYS)) {
+            const found = window.POZORRUBIO_BARANGAYS.find(b => b.name.toLowerCase() === brgyName);
+            if (found && found.lat && found.lng) {
+                return { lat: Number(found.lat), lng: Number(found.lng) };
+            }
+        }
+        if (brgyName === 'buneg') return { lat: 16.1187, lng: 120.5668 };
+        return { lat: POZORRUBIO_PLAZA.lat, lng: POZORRUBIO_PLAZA.lng };
+    }
+
+    getFloodSeverityStyle(severity) {
+        const sev = (severity || 'high').toLowerCase();
+        if (sev === 'critical') {
+            return { color: '#dc2626', fillColor: '#ef4444', fillOpacity: 0.38, label: 'Critical (Chest–Roof Deep)' };
+        }
+        if (sev === 'moderate') {
+            return { color: '#ca8a04', fillColor: '#eab308', fillOpacity: 0.35, label: 'Moderate (Ankle–Knee Deep)' };
+        }
+        return { color: '#ea580c', fillColor: '#f97316', fillOpacity: 0.36, label: 'High (Waist Deep)' };
+    }
+
+    initFloodDrawControls() {
+        const toolBtns = document.querySelectorAll(".flood-draw-tool-btn");
+        toolBtns.forEach(btn => {
+            btn.addEventListener("click", () => {
+                const mode = btn.getAttribute("data-draw-mode");
+                this.setFloodDrawMode(mode);
+            });
+        });
+
+        const btnClear = document.getElementById("btn-clear-flood-shape");
+        if (btnClear) {
+            btnClear.addEventListener("click", () => this.clearFloodDrawShape());
+        }
+
+        const radiusInput = document.getElementById("flood-circle-radius-input");
+        const radiusVal = document.getElementById("flood-circle-radius-val");
+        if (radiusInput) {
+            radiusInput.addEventListener("input", () => {
+                this.currentFloodDrawRadius = Number(radiusInput.value) || 180;
+                if (radiusVal) radiusVal.textContent = `${this.currentFloodDrawRadius}m`;
+                if (this.currentFloodDrawShapeType === 'circle' && this.currentFloodDrawCoords.length > 0) {
+                    this.updateFloodDrawPreview();
+                }
+            });
+        }
+
+        const sevSelect = document.getElementById("brgy-flood-severity");
+        if (sevSelect) {
+            sevSelect.addEventListener("change", () => {
+                this.updateFloodDrawPreview();
+            });
+        }
+
+        const presetBtns = document.querySelectorAll(".flood-preset-btn");
+        presetBtns.forEach(btn => {
+            btn.addEventListener("click", () => {
+                const preset = btn.getAttribute("data-preset");
+                const descEl = document.getElementById("brgy-assist-desc");
+                if (descEl && preset) descEl.value = preset;
+            });
+        });
+
+        const btnSimEsp32 = document.getElementById("btn-simulate-esp32-trigger");
+        if (btnSimEsp32) {
+            btnSimEsp32.addEventListener("click", async () => {
+                const brgy = (this.user && this.user.barangay) || 'Buneg';
+                try {
+                    await fetch("/api/hardware/trigger", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            device_id: "ALERTO-DEMO-01",
+                            secret_token: "demo_secret_key_123",
+                            barangay: brgy,
+                            type: "Barangay Hardware Button"
+                        })
+                    });
+                } catch (e) {
+                    this.handleHardwareButtonPressed({ barangay: brgy, timestamp: Date.now() });
+                }
+            });
+        }
+    }
+
+    setFloodDrawMode(mode) {
+        this.floodDrawMode = mode || 'freehand';
+        const toolBtns = document.querySelectorAll(".flood-draw-tool-btn");
+        toolBtns.forEach(btn => {
+            const isMatch = btn.getAttribute("data-draw-mode") === this.floodDrawMode;
+            btn.classList.toggle("active", isMatch);
+            if (isMatch) {
+                btn.style.background = "#2563eb";
+                btn.style.color = "white";
+                btn.style.borderColor = "#2563eb";
+            } else {
+                btn.style.background = "var(--bg-card)";
+                btn.style.color = "var(--text-primary)";
+                btn.style.borderColor = "var(--border-color)";
+            }
+        });
+
+        const radiusBox = document.getElementById("flood-circle-radius-box");
+        if (radiusBox) {
+            radiusBox.classList.toggle("hidden", this.floodDrawMode !== 'circle');
+        }
+
+        const pill = document.getElementById("flood-draw-status-pill");
+        const tip = document.getElementById("flood-draw-instruction-text");
+        const mapEl = document.getElementById("brgy-flood-draw-map");
+
+        if (this.floodDrawMode === 'freehand') {
+            if (pill) pill.textContent = "Mode: Freehand Snippet Draw";
+            if (tip) tip.textContent = "Hold left-click and drag on the map to circle/trace the flooded area.";
+            if (mapEl) mapEl.style.cursor = "crosshair";
+            if (this.floodDrawMap) this.floodDrawMap.dragging.disable();
+        } else if (this.floodDrawMode === 'polygon') {
+            if (pill) pill.textContent = "Mode: Polygon Shape";
+            if (tip) tip.textContent = "Click points around the flooded zone on the map to build a polygon shape.";
+            if (mapEl) mapEl.style.cursor = "crosshair";
+            if (this.floodDrawMap) this.floodDrawMap.dragging.enable();
+        } else if (this.floodDrawMode === 'circle') {
+            if (pill) pill.textContent = "Mode: Flood Circle Radius";
+            if (tip) tip.textContent = "Click on the flooded location on the map and adjust the radius slider.";
+            if (mapEl) mapEl.style.cursor = "crosshair";
+            if (this.floodDrawMap) this.floodDrawMap.dragging.enable();
+        } else {
+            if (pill) pill.textContent = "Mode: Move / Pan Map";
+            if (tip) tip.textContent = "Drag the map to navigate, then select a drawing tool above.";
+            if (mapEl) mapEl.style.cursor = "grab";
+            if (this.floodDrawMap) this.floodDrawMap.dragging.enable();
+        }
+    }
+
+    initFloodDrawMap() {
+        const container = document.getElementById("brgy-flood-draw-map");
+        if (!container) return;
+        if (this.floodDrawMap) {
+            this.floodDrawMap.invalidateSize();
+            this.renderFloodZonesOnDrawMap();
+            return;
+        }
+
+        const center = this.getBarangayDefaultCenter();
+        this.floodDrawMap = L.map("brgy-flood-draw-map", {
+            center: [center.lat, center.lng],
+            zoom: 16
+        });
+
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            attribution: "&copy; OpenStreetMap contributors",
+            maxZoom: 19
+        }).addTo(this.floodDrawMap);
+
+        // Reference marker for the Barangay center
+        const brgyName = (this.user && this.user.barangay) ? `Barangay ${this.user.barangay}` : "Barangay Center";
+        L.marker([center.lat, center.lng]).addTo(this.floodDrawMap).bindPopup(`<b>${brgyName}</b><br>Draw flood zone around affected areas.`);
+
+        const locInput = document.getElementById("brgy-flood-location");
+        if (locInput && !locInput.value) {
+            locInput.value = `${brgyName} Flooded Area`;
+        }
+
+        // Mouse & Touch events for Freehand Snippet Draw, Polygon, and Circle
+        this.floodDrawMap.on("mousedown", (e) => {
+            if (this.floodDrawMode === 'freehand') {
+                this.isFreehandDrawing = true;
+                this.currentFloodDrawShapeType = 'freehand';
+                this.currentFloodDrawCoords = [[e.latlng.lat, e.latlng.lng]];
+                this.clearVertexMarkers();
+                this.updateFloodDrawPreview();
+            }
+        });
+
+        this.floodDrawMap.on("mousemove", (e) => {
+            if (this.floodDrawMode === 'freehand' && this.isFreehandDrawing) {
+                const last = this.currentFloodDrawCoords[this.currentFloodDrawCoords.length - 1];
+                if (!last || Math.hypot(e.latlng.lat - last[0], e.latlng.lng - last[1]) > 0.00008) {
+                    this.currentFloodDrawCoords.push([e.latlng.lat, e.latlng.lng]);
+                    this.updateFloodDrawPreview();
+                }
+            }
+        });
+
+        window.addEventListener("mouseup", () => {
+            if (this.isFreehandDrawing) {
+                this.isFreehandDrawing = false;
+                this.updateFloodDrawPreview();
+            }
+        });
+
+        this.floodDrawMap.on("click", (e) => {
+            if (this.floodDrawMode === 'polygon') {
+                if (this.currentFloodDrawShapeType !== 'polygon') {
+                    this.currentFloodDrawCoords = [];
+                    this.clearVertexMarkers();
+                }
+                this.currentFloodDrawShapeType = 'polygon';
+                this.currentFloodDrawCoords.push([e.latlng.lat, e.latlng.lng]);
+                const dot = L.circleMarker(e.latlng, {
+                    radius: 5,
+                    color: '#ffffff',
+                    weight: 2,
+                    fillColor: '#2563eb',
+                    fillOpacity: 1
+                }).addTo(this.floodDrawMap);
+                this.floodVertexMarkers.push(dot);
+                this.updateFloodDrawPreview();
+            } else if (this.floodDrawMode === 'circle') {
+                this.clearVertexMarkers();
+                this.currentFloodDrawShapeType = 'circle';
+                this.currentFloodDrawCoords = [[e.latlng.lat, e.latlng.lng]];
+                this.updateFloodDrawPreview();
+            }
+        });
+
+        this.setFloodDrawMode(this.floodDrawMode || 'freehand');
+        this.renderFloodZonesOnDrawMap();
+    }
+
+    clearVertexMarkers() {
+        if (this.floodVertexMarkers && this.floodDrawMap) {
+            this.floodVertexMarkers.forEach(m => {
+                if (this.floodDrawMap.hasLayer(m)) this.floodDrawMap.removeLayer(m);
+            });
+        }
+        this.floodVertexMarkers = [];
+    }
+
+    clearFloodDrawShape() {
+        this.currentFloodDrawShapeType = 'none';
+        this.currentFloodDrawCoords = [];
+        this.clearVertexMarkers();
+        if (this.currentFloodDrawLayer && this.floodDrawMap) {
+            if (this.floodDrawMap.hasLayer(this.currentFloodDrawLayer)) {
+                this.floodDrawMap.removeLayer(this.currentFloodDrawLayer);
+            }
+            this.currentFloodDrawLayer = null;
+        }
+        const badge = document.getElementById("flood-draw-coords-badge");
+        if (badge) {
+            badge.textContent = "No area drawn yet";
+            badge.style.color = "#fde047";
+        }
+    }
+
+    updateFloodDrawPreview() {
+        if (!this.floodDrawMap) return;
+        if (this.currentFloodDrawLayer && this.floodDrawMap.hasLayer(this.currentFloodDrawLayer)) {
+            this.floodDrawMap.removeLayer(this.currentFloodDrawLayer);
+            this.currentFloodDrawLayer = null;
+        }
+
+        const sevEl = document.getElementById("brgy-flood-severity");
+        const style = this.getFloodSeverityStyle(sevEl ? sevEl.value : 'high');
+        const badge = document.getElementById("flood-draw-coords-badge");
+
+        if (this.currentFloodDrawShapeType === 'circle' && this.currentFloodDrawCoords.length > 0) {
+            const pt = this.currentFloodDrawCoords[0];
+            this.currentFloodDrawLayer = L.circle([pt[0], pt[1]], {
+                radius: this.currentFloodDrawRadius || 180,
+                color: style.color,
+                weight: 3,
+                fillColor: style.fillColor,
+                fillOpacity: style.fillOpacity,
+                dashArray: "6, 4"
+            }).addTo(this.floodDrawMap);
+            if (badge) {
+                badge.textContent = `✅ Flood Circle (${this.currentFloodDrawRadius}m radius)`;
+                badge.style.color = "#4ade80";
+            }
+        } else if ((this.currentFloodDrawShapeType === 'freehand' || this.currentFloodDrawShapeType === 'polygon') && this.currentFloodDrawCoords.length > 0) {
+            if (this.currentFloodDrawCoords.length >= 3) {
+                this.currentFloodDrawLayer = L.polygon(this.currentFloodDrawCoords, {
+                    color: style.color,
+                    weight: 3,
+                    fillColor: style.fillColor,
+                    fillOpacity: style.fillOpacity
+                }).addTo(this.floodDrawMap);
+            } else {
+                this.currentFloodDrawLayer = L.polyline(this.currentFloodDrawCoords, {
+                    color: style.color,
+                    weight: 3
+                }).addTo(this.floodDrawMap);
+            }
+            if (badge) {
+                badge.textContent = `✅ Flood Shape Drawn (${this.currentFloodDrawCoords.length} pts)`;
+                badge.style.color = "#4ade80";
+            }
+        }
+    }
+
+    handleHardwareButtonPressed(data) {
+        if (!this.user) return;
+        const trigBrgy = (data && data.barangay) ? String(data.barangay).trim() : 'Buneg';
+        const myBrgy = (this.user.barangay || '').trim();
+
+        // Trigger for matching barangay_admin or mdrrmo_admin
+        if (this.user.type === 'barangay_admin' && myBrgy && myBrgy.toLowerCase() !== trigBrgy.toLowerCase()) {
+            return;
+        }
+
+        this.playAlertSound();
+
+        if (this.user.type === 'barangay_admin') {
+            const brgyAssistTab = document.getElementById("nav-btn-brgy-assist");
+            if (brgyAssistTab) {
+                brgyAssistTab.click();
+            }
+            const banner = document.getElementById("brgy-hw-trigger-banner");
+            const subtext = document.getElementById("brgy-hw-trigger-subtext");
+            if (banner) {
+                banner.classList.remove("hidden");
+            }
+            if (subtext) {
+                const timeStr = new Date((data && data.timestamp) || Date.now()).toLocaleTimeString();
+                subtext.textContent = `Physical Button (GPIO 16) pressed in Barangay ${trigBrgy} at ${timeStr}. Draw the flooded zone on the map and send MDRRMO Backup & Kabarangay Alert!`;
+            }
+            const descEl = document.getElementById("brgy-assist-desc");
+            if (descEl && !descEl.value) {
+                descEl.value = `Mataas na baha sa Barangay ${trigBrgy}. Kailangan ng emergency assistance/backup mula sa MDRRMO at pinapayuhan ang mga kabarangay na umiwas sa binabahang lugar.`;
+            }
+        } else if (this.user.type === 'mdrrmo_admin') {
+            const reqsBtn = document.getElementById("nav-btn-assistance-reqs");
+            if (reqsBtn) {
+                reqsBtn.style.animation = "pulse 1s infinite alternate";
+                setTimeout(() => { reqsBtn.style.animation = ""; }, 6000);
+            }
+        }
+    }
+
+    createFloodZoneLeafletLayer(zone, targetMap) {
+        if (!zone || !targetMap || !Array.isArray(zone.coordinates) || zone.coordinates.length === 0) return null;
+        const style = this.getFloodSeverityStyle(zone.severity);
+        let shapeLayer = null;
+
+        if (zone.shape_type === 'circle' && zone.coordinates[0] && zone.coordinates[0].length >= 2) {
+            shapeLayer = L.circle([Number(zone.coordinates[0][0]), Number(zone.coordinates[0][1])], {
+                radius: Number(zone.radius) || 180,
+                color: style.color,
+                weight: 3,
+                fillColor: style.fillColor,
+                fillOpacity: style.fillOpacity
+            });
+        } else if (zone.coordinates.length >= 3) {
+            shapeLayer = L.polygon(zone.coordinates, {
+                color: style.color,
+                weight: 3,
+                fillColor: style.fillColor,
+                fillOpacity: style.fillOpacity
+            });
+        } else if (zone.coordinates.length >= 1) {
+            shapeLayer = L.circle([Number(zone.coordinates[0][0]), Number(zone.coordinates[0][1])], {
+                radius: 120,
+                color: style.color,
+                weight: 3,
+                fillColor: style.fillColor,
+                fillOpacity: style.fillOpacity
+            });
+        }
+
+        if (!shapeLayer) return null;
+
+        const timeStr = new Date(zone.created_at || Date.now()).toLocaleString();
+        const canClear = this.user && (this.user.type === 'mdrrmo_admin' || (this.user.type === 'barangay_admin' && String(this.user.barangay || '').toLowerCase() === String(zone.barangay || '').toLowerCase()));
+        const clearBtnHtml = canClear
+            ? `<div style="margin-top:8px;"><button onclick="window.dashDeleteFloodZone('${zone.id}')" style="width:100%; padding:5px 10px; border-radius:6px; border:none; background:#dc2626; color:white; font-size:11px; font-weight:700; cursor:pointer;"><i class="fa-solid fa-check"></i> Mark Flood Subsided / Remove</button></div>`
+            : '';
+
+        const popupHtml = `
+            <div style="min-width:210px; font-family:inherit;">
+                <div style="font-weight:800; color:${style.color}; font-size:13px; margin-bottom:4px;">
+                    🌊 FLOOD ZONE: Brgy. ${zone.barangay}
+                </div>
+                <div style="font-size:12px; font-weight:700; color:#1e293b; margin-bottom:4px;">
+                    📍 ${zone.location_label || `Barangay ${zone.barangay}`}
+                </div>
+                <div style="font-size:11px; color:#475569; margin-bottom:6px;">
+                    <b>Level:</b> ${style.label}
+                </div>
+                <div style="font-size:12px; color:#334155; background:#f8fafc; padding:6px 8px; border-radius:6px; border-left:3px solid ${style.color}; margin-bottom:6px;">
+                    ${zone.description || 'Flooded area warning.'}
+                </div>
+                <div style="font-size:10px; color:#64748b;">Reported: ${timeStr}</div>
+                ${clearBtnHtml}
+            </div>
+        `;
+
+        shapeLayer.bindPopup(popupHtml);
+        shapeLayer.addTo(targetMap);
+        return shapeLayer;
+    }
+
+    renderFloodZonesOnCommandMap() {
+        if (!this.map) return;
+        if (this.commandFloodZoneLayers) {
+            this.commandFloodZoneLayers.forEach(l => {
+                if (this.map.hasLayer(l)) this.map.removeLayer(l);
+            });
+        }
+        this.commandFloodZoneLayers = [];
+
+        (this.flood_zones || []).forEach(zone => {
+            const layer = this.createFloodZoneLeafletLayer(zone, this.map);
+            if (layer) this.commandFloodZoneLayers.push(layer);
+        });
+    }
+
+    renderFloodZonesOnDrawMap() {
+        if (!this.floodDrawMap) return;
+        if (this.floodDrawExistingLayers) {
+            this.floodDrawExistingLayers.forEach(l => {
+                if (this.floodDrawMap.hasLayer(l)) this.floodDrawMap.removeLayer(l);
+            });
+        }
+        this.floodDrawExistingLayers = [];
+
+        (this.flood_zones || []).forEach(zone => {
+            const layer = this.createFloodZoneLeafletLayer(zone, this.floodDrawMap);
+            if (layer) this.floodDrawExistingLayers.push(layer);
+        });
+    }
+
+    renderActiveFloodZonesList() {
+        const listEl = document.getElementById("brgy-active-flood-zones-list");
+        const countEl = document.getElementById("active-flood-zones-count");
+        if (!listEl) return;
+
+        const myBrgy = (this.user && this.user.barangay) ? String(this.user.barangay).trim().toLowerCase() : null;
+        const zones = (this.flood_zones || []).filter(z => !myBrgy || String(z.barangay || '').trim().toLowerCase() === myBrgy);
+
+        if (countEl) countEl.textContent = `${zones.length} Active`;
+
+        if (zones.length === 0) {
+            listEl.innerHTML = `<div style="font-size: 12px; color: var(--text-muted); text-align: center; padding: 12px;">No active flood zones drawn yet.</div>`;
+            return;
+        }
+
+        listEl.innerHTML = zones.map(z => {
+            const style = this.getFloodSeverityStyle(z.severity);
+            const time = new Date(z.created_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            return `
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border-radius:10px; background:var(--bg-body); border:1px solid var(--border-color); border-left:4px solid ${style.color};">
+                    <div style="min-width:0; flex:1;">
+                        <div style="font-weight:700; font-size:12px; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                            🌊 ${z.location_label || `Brgy. ${z.barangay}`}
+                        </div>
+                        <div style="font-size:11px; color:var(--text-secondary);">
+                            ${style.label} &bull; ${time}
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-shrink:0;">
+                        <button type="button" onclick="window.dashFocusFloodZone('${z.id}')" style="padding:5px 8px; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-card); color:var(--text-primary); font-size:11px; cursor:pointer;" title="Focus on Map">
+                            <i class="fa-solid fa-location-crosshairs"></i>
+                        </button>
+                        <button type="button" onclick="window.dashDeleteFloodZone('${z.id}')" style="padding:5px 8px; border-radius:6px; border:1px solid rgba(220,38,38,0.3); background:rgba(220,38,38,0.08); color:#dc2626; font-size:11px; font-weight:600; cursor:pointer;" title="Mark Flood Subsided">
+                            <i class="fa-solid fa-trash"></i> Clear
+                        </button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    focusFloodZoneOnMap(id) {
+        const zone = (this.flood_zones || []).find(z => z.id === id);
+        if (!zone) return;
+        const lat = zone.center_lat || (zone.coordinates && zone.coordinates[0] && zone.coordinates[0][0]);
+        const lng = zone.center_lng || (zone.coordinates && zone.coordinates[0] && zone.coordinates[0][1]);
+        if (lat && lng) {
+            if (this.floodDrawMap) {
+                this.floodDrawMap.setView([Number(lat), Number(lng)], 17);
+            }
+            if (this.map) {
+                this.map.setView([Number(lat), Number(lng)], 17);
+            }
+        }
+    }
+
+    async deleteFloodZone(id) {
+        try {
+            const res = await fetch(`/api/barangay/flood-alert/${encodeURIComponent(id)}`, {
+                method: 'DELETE'
+            });
+            const data = await res.json();
+            if (data.success) {
+                this.flood_zones = (this.flood_zones || []).filter(z => z.id !== id);
+                this.renderFloodZonesOnCommandMap();
+                this.renderFloodZonesOnDrawMap();
+                this.renderActiveFloodZonesList();
+            }
+        } catch (e) {
+            console.error("Failed to delete flood zone:", e);
+        }
+    }
+
     async handleBarangayAssist() {
         const descInput = document.getElementById("brgy-assist-desc");
-        const description = descInput.value.trim();
-        const token = localStorage.getItem("alerto_admin_token");
-        
-        if (!description || !token) return;
-        
+        const locInput = document.getElementById("brgy-flood-location");
+        const sevInput = document.getElementById("brgy-flood-severity");
+        const chkBackup = document.getElementById("chk-send-mdrrmo-backup");
+        const chkKabarangay = document.getElementById("chk-alert-kabarangay-flood");
+
+        const description = descInput ? descInput.value.trim() : "";
+        const locationLabel = locInput ? locInput.value.trim() : "";
+        const severity = sevInput ? sevInput.value : "high";
+        const sendBackupToMdrrmo = chkBackup ? chkBackup.checked : true;
+        const sendAlertToKabarangay = chkKabarangay ? chkKabarangay.checked : true;
+
+        if (!description) {
+            alert("Please enter the emergency / flood details.");
+            return;
+        }
+        if (!sendBackupToMdrrmo && !sendAlertToKabarangay) {
+            alert("Please select at least one action (Send MDRRMO Backup and/or Alert Kabarangay).");
+            return;
+        }
+
+        // If user checked Alert Kabarangay and didn't draw a shape yet, auto-create a default circle at the barangay center so it still shows on the map!
+        let shapeType = this.currentFloodDrawShapeType;
+        let coordinates = this.currentFloodDrawCoords;
+        let radius = this.currentFloodDrawRadius || 180;
+
+        if ((!shapeType || shapeType === 'none' || !coordinates || coordinates.length === 0)) {
+            const center = this.floodDrawMap ? this.floodDrawMap.getCenter() : this.getBarangayDefaultCenter();
+            shapeType = 'circle';
+            coordinates = [[center.lat, center.lng]];
+            radius = 180;
+        }
+
         try {
-            const btn = document.querySelector("#brgy-assist-form button");
-            const ogText = btn.innerHTML;
-            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Sending...';
-            btn.disabled = true;
-            
-            const res = await fetch("/api/barangay/assistance-request", {
+            const btn = document.querySelector("#brgy-assist-form button[type='submit']");
+            const ogText = btn ? btn.innerHTML : "";
+            if (btn) {
+                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Sending Alert & Flood Map...';
+                btn.disabled = true;
+            }
+
+            const token = localStorage.getItem("alerto_admin_token");
+            const headers = { "Content-Type": "application/json" };
+            if (token) headers["Authorization"] = `Bearer ${token}`;
+
+            const brgyName = (this.user && this.user.barangay) ? this.user.barangay : "Buneg";
+            const officialName = (this.user && this.user.name) ? this.user.name : `Barangay ${brgyName} Official`;
+
+            const res = await fetch("/api/barangay/flood-alert", {
                 method: "POST",
-                headers: { 
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${token}` 
-                },
+                headers,
                 body: JSON.stringify({
-                    lat: POZORRUBIO_PLAZA.lat, // Can use current map center instead later
-                    lng: POZORRUBIO_PLAZA.lng,
-                    description: description
+                    barangay: brgyName,
+                    sendBackupToMdrrmo,
+                    sendAlertToKabarangay,
+                    shapeType,
+                    coordinates,
+                    radius,
+                    severity,
+                    locationLabel: locationLabel || `Barangay ${brgyName}`,
+                    description,
+                    requestedBy: officialName
                 })
             });
             const data = await res.json();
-            
+
             if (data.success) {
-                alert("Emergency Assistance Request sent to MDRRMO.");
+                const actionsDone = [];
+                if (sendBackupToMdrrmo) actionsDone.push("Emergency Assistance / Backup Request sent to MDRRMO");
+                if (sendAlertToKabarangay) actionsDone.push("Flood Zone Map & Warning Alert broadcasted to Kabarangays");
+                alert("✅ Success!\n• " + actionsDone.join("\n• "));
+
                 descInput.value = "";
+                const hwBanner = document.getElementById("brgy-hw-trigger-banner");
+                if (hwBanner) hwBanner.classList.add("hidden");
+                this.clearFloodDrawShape();
+
+                if (data.floodZone) {
+                    const exists = this.flood_zones.some(z => z.id === data.floodZone.id);
+                    if (!exists) this.flood_zones.unshift(data.floodZone);
+                    this.renderFloodZonesOnCommandMap();
+                    this.renderFloodZonesOnDrawMap();
+                    this.renderActiveFloodZonesList();
+                }
             } else {
                 alert("Failed: " + (data.error || "Unknown error"));
             }
-            
-            btn.innerHTML = ogText;
-            btn.disabled = false;
+
+            if (btn) {
+                btn.innerHTML = ogText;
+                btn.disabled = false;
+            }
         } catch (e) {
-            console.error("Error sending assist request:", e);
-            alert("Network error.");
+            console.error("Error sending Barangay flood alert & backup request:", e);
+            alert("Network error while sending alert.");
+            const btn = document.querySelector("#brgy-assist-form button[type='submit']");
+            if (btn) {
+                btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> SEND MDRRMO BACKUP &amp; ALERT KABARANGAY';
+                btn.disabled = false;
+            }
         }
     }
 
