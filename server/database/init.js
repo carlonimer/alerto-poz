@@ -215,9 +215,12 @@ async function initDatabase(pool) {
         try { await pool.query(`ALTER TABLE incidents ADD COLUMN ${col}`); } catch(e) {}
     }
 
-    // Migration: Ensure category allows NULL for draft incidents
+    // Migration: Ensure category allows NULL for draft incidents and reporterPhone fits device IDs
     try {
         await pool.query("ALTER TABLE incidents MODIFY COLUMN category VARCHAR(50) NULL");
+    } catch(e) {}
+    try {
+        await pool.query("ALTER TABLE incidents MODIFY COLUMN reporterPhone VARCHAR(60) NOT NULL");
     } catch(e) {}
 
     // 6. Incident Events (History) Table
@@ -304,36 +307,188 @@ async function initDatabase(pool) {
         try { await pool.query(`ALTER TABLE broadcasts ADD COLUMN ${col}`); } catch(e) {}
     }
 
-    // 7.5 Barangay Assistance Requests Table
+    // 7.5 Barangay Assistance Requests & Emergency Button Workflow Tables
     await pool.query(`
         CREATE TABLE IF NOT EXISTS barangay_assistance_requests (
-            id VARCHAR(50) PRIMARY KEY,
+            id VARCHAR(60) PRIMARY KEY,
             barangay VARCHAR(100) NOT NULL,
+            device_id VARCHAR(80) NULL,
+            trigger_event_id VARCHAR(80) NULL,
             requested_by VARCHAR(100) NULL,
-            incident_id VARCHAR(50) NULL,
-            lat DOUBLE NOT NULL,
-            lng DOUBLE NOT NULL,
+            incident_id VARCHAR(60) NULL,
+            assistance_type VARCHAR(100) DEFAULT 'Additional Responders / Backup',
+            location_label VARCHAR(255) NULL,
+            lat DOUBLE NULL,
+            lng DOUBLE NULL,
+            affected_people VARCHAR(60) NULL,
             description TEXT NULL,
-            status VARCHAR(30) NOT NULL DEFAULT 'Pending',
+            photo_url LONGTEXT NULL,
+            assigned_responder VARCHAR(100) NULL,
+            verified_by VARCHAR(100) NULL,
+            status VARCHAR(40) NOT NULL DEFAULT 'Pending',
             created_at BIGINT NOT NULL,
+            updated_at BIGINT NULL,
             responded_at BIGINT NULL,
             resolved_at BIGINT NULL
         );
     `);
+    const assistCols = [
+        "device_id VARCHAR(80) NULL",
+        "trigger_event_id VARCHAR(80) NULL",
+        "assistance_type VARCHAR(100) DEFAULT 'Additional Responders / Backup'",
+        "location_label VARCHAR(255) NULL",
+        "affected_people VARCHAR(60) NULL",
+        "photo_url LONGTEXT NULL",
+        "assigned_responder VARCHAR(100) NULL",
+        "verified_by VARCHAR(100) NULL",
+        "updated_at BIGINT NULL"
+    ];
+    for (const col of assistCols) {
+        try { await pool.query(`ALTER TABLE barangay_assistance_requests ADD COLUMN ${col}`); } catch(e) {}
+    }
 
-    // 8. Rescue Vehicles Table
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS hardware_devices (
+            device_id VARCHAR(80) PRIMARY KEY,
+            secret_token VARCHAR(120) NOT NULL,
+            barangay VARCHAR(100) NOT NULL,
+            last_connection BIGINT NULL,
+            last_press BIGINT NULL,
+            status VARCHAR(30) DEFAULT 'online'
+        );
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS hardware_button_events (
+            id VARCHAR(80) PRIMARY KEY,
+            device_id VARCHAR(80) NOT NULL,
+            barangay VARCHAR(100) NOT NULL,
+            event_nonce VARCHAR(140) NULL,
+            press_sequence INT NULL,
+            status VARCHAR(30) DEFAULT 'pending',
+            acknowledged_by VARCHAR(100) NULL,
+            report_id VARCHAR(80) NULL,
+            created_at BIGINT NOT NULL,
+            updated_at BIGINT NOT NULL
+        );
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS flood_zones (
+            id VARCHAR(60) PRIMARY KEY,
+            barangay VARCHAR(100) NOT NULL,
+            device_id VARCHAR(80) NULL,
+            trigger_event_id VARCHAR(80) NULL,
+            incident_id VARCHAR(60) NULL,
+            shape_type VARCHAR(30) NOT NULL,
+            coordinates LONGTEXT NOT NULL,
+            geojson LONGTEXT NULL,
+            radius DOUBLE NULL,
+            center_lat DOUBLE NULL,
+            center_lng DOUBLE NULL,
+            severity VARCHAR(30) DEFAULT 'high',
+            location_label VARCHAR(255) NULL,
+            description TEXT NULL,
+            photo_url LONGTEXT NULL,
+            created_by VARCHAR(100) NULL,
+            verified_by VARCHAR(100) NULL,
+            assigned_responder VARCHAR(100) NULL,
+            status VARCHAR(40) DEFAULT 'Pending Verification',
+            created_at BIGINT NOT NULL,
+            updated_at BIGINT NULL
+        );
+    `);
+    const floodCols = [
+        "device_id VARCHAR(80) NULL",
+        "trigger_event_id VARCHAR(80) NULL",
+        "incident_id VARCHAR(60) NULL",
+        "geojson LONGTEXT NULL",
+        "center_lat DOUBLE NULL",
+        "center_lng DOUBLE NULL",
+        "photo_url LONGTEXT NULL",
+        "verified_by VARCHAR(100) NULL",
+        "assigned_responder VARCHAR(100) NULL",
+        "updated_at BIGINT NULL"
+    ];
+    for (const col of floodCols) {
+        try { await pool.query(`ALTER TABLE flood_zones ADD COLUMN ${col}`); } catch(e) {}
+    }
+    try { await pool.query("ALTER TABLE flood_zones MODIFY COLUMN status VARCHAR(40) DEFAULT 'Pending Verification'"); } catch(e) {}
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS barangay_notifications (
+            id VARCHAR(80) PRIMARY KEY,
+            barangay VARCHAR(100) NOT NULL,
+            title VARCHAR(255) NOT NULL,
+            message TEXT NOT NULL,
+            severity VARCHAR(30) DEFAULT 'warning',
+            sent_by VARCHAR(100) NULL,
+            flood_zone_id VARCHAR(80) NULL,
+            created_at BIGINT NOT NULL
+        );
+    `);
+
+    // 8. Rescue Vehicles Table & Assignment History Table
     await pool.query(`
         CREATE TABLE IF NOT EXISTS rescue_vehicles (
             id INT AUTO_INCREMENT PRIMARY KEY,
-            name VARCHAR(100) NOT NULL,
-            number VARCHAR(50) NOT NULL,
-            type VARCHAR(50) NOT NULL,
-            agency VARCHAR(100) NOT NULL,
+            name VARCHAR(120) NOT NULL,
+            number VARCHAR(50) NOT NULL DEFAULT '',
+            plate_number VARCHAR(50) NULL,
+            type VARCHAR(80) NOT NULL,
+            agency VARCHAR(100) NOT NULL DEFAULT 'Barangay',
+            barangay VARCHAR(100) NULL,
+            capacity VARCHAR(80) NULL,
+            photo_url LONGTEXT NULL,
+            description TEXT NULL,
             driver VARCHAR(100) NULL,
             status VARCHAR(50) NOT NULL DEFAULT 'Available',
             fuel_status VARCHAR(50) NULL,
+            current_incident_id VARCHAR(60) NULL,
+            is_active TINYINT NOT NULL DEFAULT 1,
+            created_by VARCHAR(100) NULL,
+            created_at BIGINT NULL,
+            updated_at BIGINT NULL,
             lat DOUBLE NULL,
             lng DOUBLE NULL
+        );
+    `);
+
+    const vehicleCols = [
+        "plate_number VARCHAR(50) NULL",
+        "barangay VARCHAR(100) NULL",
+        "capacity VARCHAR(80) NULL",
+        "photo_url LONGTEXT NULL",
+        "description TEXT NULL",
+        "current_incident_id VARCHAR(60) NULL",
+        "is_active TINYINT NOT NULL DEFAULT 1",
+        "created_by VARCHAR(100) NULL",
+        "created_at BIGINT NULL",
+        "updated_at BIGINT NULL"
+    ];
+    for (const col of vehicleCols) {
+        try { await pool.query(`ALTER TABLE rescue_vehicles ADD COLUMN ${col}`); } catch(e) {}
+    }
+    try { await pool.query("ALTER TABLE rescue_vehicles MODIFY COLUMN agency VARCHAR(100) NOT NULL DEFAULT 'Barangay'"); } catch(e) {}
+    try { await pool.query("ALTER TABLE rescue_vehicles MODIFY COLUMN number VARCHAR(50) NOT NULL DEFAULT ''"); } catch(e) {}
+    try { await pool.query("UPDATE rescue_vehicles SET plate_number = number WHERE (plate_number IS NULL OR plate_number = '') AND number IS NOT NULL"); } catch(e) {}
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS rescue_vehicle_assignments (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            vehicle_id INT NOT NULL,
+            vehicle_name VARCHAR(120) NOT NULL,
+            plate_number VARCHAR(50) NOT NULL,
+            barangay VARCHAR(100) NOT NULL,
+            incident_id VARCHAR(60) NULL,
+            action VARCHAR(40) NOT NULL,
+            previous_status VARCHAR(40) NULL,
+            new_status VARCHAR(40) NOT NULL,
+            assigned_by VARCHAR(100) NOT NULL,
+            remarks TEXT NULL,
+            assigned_at BIGINT NOT NULL,
+            returned_at BIGINT NULL,
+            INDEX idx_vehicle_id (vehicle_id),
+            INDEX idx_barangay (barangay),
+            INDEX idx_incident_id (incident_id)
         );
     `);
 

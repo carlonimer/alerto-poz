@@ -66,13 +66,8 @@ module.exports = function(app, getDBState, pool, useMySQL) {
 
     // MDRRMO Assistance Requests
     app.get('/api/mdrrmo/assistance-requests', verifyAdmin(['mdrrmo_admin']), async (req, res) => {
-        if (useMySQL) {
-            const [rows] = await pool.query("SELECT * FROM barangay_assistance_requests ORDER BY created_at DESC LIMIT 50");
-            res.json({ requests: rows });
-        } else {
-            const state = await getDBState();
-            res.json({ requests: state.barangay_assistance_requests || [] });
-        }
+        const state = await getDBState();
+        res.json({ requests: state.barangay_assistance_requests || [] });
     });
 
     // MDRRMO Alerts

@@ -112,6 +112,10 @@
           <i class="fa-solid fa-truck-medical"></i>
           <span class="nav-label">Responders</span>
         </button>
+        <button class="nav-btn" data-tab="rescue_vehicles" id="nav-btn-rescue-vehicles" title="Rescue Vehicles">
+          <i class="fa-solid fa-van-shuttle"></i>
+          <span class="nav-label">Rescue Vehicles</span>
+        </button>
         <button class="nav-btn" data-tab="broadcast" id="nav-btn-broadcast" title="Broadcasts">
           <i class="fa-solid fa-bullhorn"></i>
           <span class="nav-label">Broadcasts</span>
@@ -349,8 +353,8 @@
                       <option value="">-- No Incident Selected --</option>
                     </select>
                   </div>
-                  <div class="form-group" style="display: none;">
-                    <label for="vehicle-selector">Assign Vehicle:</label>
+                  <div class="form-group">
+                    <label for="vehicle-selector">Assign Rescue Vehicle:</label>
                     <select
                       id="vehicle-selector"
                       class="select-dropdown"
@@ -1134,210 +1138,447 @@
           </div>
         </div>
 
-        <!-- Pane 8: Barangay Assistance & Flood Zone Drawing Console (Barangay Admin view) -->
+        <!-- Pane 8: Barangay Emergency Hardware & Reports Dashboard (Barangay Admin view) -->
         <div class="tab-pane" id="pane-brgy_assist">
-          <div class="pane-header" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+          <div class="pane-header" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
             <div>
               <h2 style="margin: 0; display: flex; align-items: center; gap: 10px; color: var(--text-primary);">
-                <i class="fa-solid fa-house-flood-water" style="color: #ef4444;"></i>
-                <span>Barangay Emergency Button: MDRRMO Backup &amp; Flood Zone Map Tool</span>
+                <i class="fa-solid fa-microchip" style="color: #ef4444;"></i>
+                <span>Barangay Emergency Button &amp; MDRRMO Coordination Hub</span>
               </h2>
               <p style="color: var(--text-secondary); margin: 4px 0 0 0; font-size: 13px;">
-                Triggered automatically when your physical <strong>ESP32 Push Button (GPIO 16)</strong> is pressed, or manually anytime. Draw the exact flooded zone on the map to alert kabarangays and request MDRRMO backup.
+                Monitor your assigned <strong>ESP32 Push Button (GPIO 16)</strong>, view button event history, track flood reports &amp; assistance requests submitted to MDRRMO, and receive barangay community notifications.
               </p>
             </div>
-            <div style="display: flex; align-items: center; gap: 10px;">
-              <button type="button" id="btn-simulate-esp32-trigger" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 12px; font-weight: 700; border: 1px solid #ef4444; color: #ef4444; background: rgba(239,68,68,0.06); border-radius: 8px; cursor: pointer;">
-                <i class="fa-solid fa-circle-dot"></i> Test / Simulate ESP32 Button (GPIO 16)
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <button type="button" id="btn-open-brgy-report-modal" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 6px; padding: 9px 15px; font-size: 12px; font-weight: 700; border-radius: 8px; cursor: pointer;">
+                <i class="fa-solid fa-triangle-exclamation"></i> Open Barangay Emergency Report Modal
+              </button>
+              <button type="button" id="btn-simulate-esp32-trigger" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; font-size: 12px; font-weight: 700; border: 1px solid #ef4444; color: #ef4444; background: rgba(239,68,68,0.06); border-radius: 8px; cursor: pointer;">
+                <i class="fa-solid fa-circle-dot"></i> Simulate ESP32 Button Press (Test)
               </button>
             </div>
           </div>
 
-          <!-- Hardware Trigger Live Alert Banner -->
-          <div id="brgy-hw-trigger-banner" class="hidden" style="margin-bottom: 18px; padding: 14px 18px; border-radius: 12px; background: linear-gradient(135deg, #991b1b 0%, #dc2626 100%); color: #ffffff; display: flex; align-items: center; justify-content: space-between; gap: 14px; box-shadow: 0 6px 20px rgba(220, 38, 38, 0.35);">
-            <div style="display: flex; align-items: center; gap: 12px;">
-              <div style="width: 42px; height: 42px; border-radius: 10px; background: rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0;">
-                <i class="fa-solid fa-bell"></i>
-              </div>
-              <div>
-                <div style="font-weight: 800; font-size: 15px; letter-spacing: 0.3px;">🚨 ESP32 EMERGENCY PUSH BUTTON PRESSED (GPIO 16)!</div>
-                <div id="brgy-hw-trigger-subtext" style="font-size: 12px; opacity: 0.92; margin-top: 2px;">
-                  Draw or mark the flooded area on the map below, select your action options (MDRRMO Backup &amp; Kabarangay Flood Alert), and click Send.
-                </div>
-              </div>
+          <!-- Top Status Cards: Assigned Barangay & ESP32 Device Status -->
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 20px;">
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-left: 4px solid #2563eb; border-radius: 12px; padding: 14px 16px;">
+              <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted);">Assigned Barangay</span>
+              <div id="brgy-dash-assigned-name" style="font-size: 18px; font-weight: 800; color: var(--text-primary); margin-top: 4px;">Barangay Buneg</div>
+              <span id="brgy-dash-official-name" style="font-size: 11px; color: var(--text-secondary);">Authorized Barangay Official</span>
             </div>
-            <button type="button" onclick="document.getElementById('brgy-hw-trigger-banner').classList.add('hidden')" style="background: rgba(255,255,255,0.18); border: none; color: white; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; font-size: 16px;">&times;</button>
-          </div>
 
-          <div style="display: grid; grid-template-columns: 1.35fr 1fr; gap: 20px; align-items: start;">
-            <!-- LEFT: Interactive Flood Zone Drawing / Snippet Map -->
-            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 14px; padding: 16px; box-shadow: 0 2px 12px rgba(0,0,0,0.04);">
-              <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
-                <div>
-                  <h3 style="margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
-                    <i class="fa-solid fa-draw-polygon" style="color: #2563eb;"></i>
-                    <span>1. Draw / Mark Flooded Area on Map</span>
-                  </h3>
-                  <span style="font-size: 12px; color: var(--text-secondary);">Choose a drawing tool below, then draw on the map where the flood is located.</span>
-                </div>
-                <span id="flood-draw-status-pill" style="font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 20px; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;">
-                  Mode: Freehand Snippet Draw
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-left: 4px solid #10b981; border-radius: 12px; padding: 14px 16px;">
+              <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted);">ESP32 Hardware Status</span>
+              <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
+                <span id="brgy-dash-device-status" style="display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 20px; font-size: 12px; font-weight: 800; background: #fee2e2; color: #dc2626;">
+                  <span style="width: 8px; height: 8px; border-radius: 50%; background: currentColor;"></span> Offline
                 </span>
               </div>
+              <span id="brgy-dash-device-id" class="font-mono" style="font-size: 11px; color: var(--text-secondary); display: block; margin-top: 4px;">Device: ALERTO-BRGY-BUNEG-01</span>
+            </div>
 
-              <!-- Drawing Tools Toolbar -->
-              <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; padding: 10px; background: var(--bg-body); border-radius: 10px; border: 1px solid var(--border-color); align-items: center;">
-                <button type="button" class="flood-draw-tool-btn active" data-draw-mode="freehand" style="padding: 7px 12px; border-radius: 8px; border: 1.5px solid #2563eb; background: #2563eb; color: white; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
-                  <i class="fa-solid fa-pen-nib"></i> Freehand / Snippet Draw
-                </button>
-                <button type="button" class="flood-draw-tool-btn" data-draw-mode="polygon" style="padding: 7px 12px; border-radius: 8px; border: 1.5px solid var(--border-color); background: var(--bg-card); color: var(--text-primary); font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
-                  <i class="fa-solid fa-draw-polygon"></i> Polygon Points
-                </button>
-                <button type="button" class="flood-draw-tool-btn" data-draw-mode="circle" style="padding: 7px 12px; border-radius: 8px; border: 1.5px solid var(--border-color); background: var(--bg-card); color: var(--text-primary); font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
-                  <i class="fa-regular fa-circle-dot"></i> Circle Radius
-                </button>
-                <button type="button" class="flood-draw-tool-btn" data-draw-mode="pan" style="padding: 7px 12px; border-radius: 8px; border: 1.5px solid var(--border-color); background: var(--bg-card); color: var(--text-primary); font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
-                  <i class="fa-solid fa-hand"></i> Move Map
-                </button>
-                <button type="button" id="btn-clear-flood-shape" style="margin-left: auto; padding: 7px 12px; border-radius: 8px; border: 1px solid rgba(239,68,68,0.3); background: rgba(239,68,68,0.08); color: #dc2626; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
-                  <i class="fa-solid fa-trash-can"></i> Clear Shape
-                </button>
-              </div>
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-left: 4px solid #f59e0b; border-radius: 12px; padding: 14px 16px;">
+              <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted);">Last ESP32 Connection</span>
+              <div id="brgy-dash-last-conn" style="font-size: 14px; font-weight: 700; color: var(--text-primary); margin-top: 6px;">No heartbeat yet</div>
+              <span style="font-size: 11px; color: var(--text-secondary);">Heartbeat interval: 30s</span>
+            </div>
 
-              <!-- Radius Slider (Visible when Circle Radius mode is selected) -->
-              <div id="flood-circle-radius-box" class="hidden" style="margin-bottom: 12px; padding: 10px 14px; background: #f8fafc; border-radius: 8px; border: 1px solid var(--border-color); display: flex; align-items: center; gap: 12px;">
-                <label for="flood-circle-radius-input" style="font-size: 12px; font-weight: 600; color: var(--text-primary); white-space: nowrap;">
-                  Flood Radius: <span id="flood-circle-radius-val" style="color: #2563eb; font-weight: 800;">180m</span>
-                </label>
-                <input type="range" id="flood-circle-radius-input" min="40" max="1000" step="10" value="180" style="flex: 1; cursor: pointer;" />
-              </div>
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-left: 4px solid #ef4444; border-radius: 12px; padding: 14px 16px;">
+              <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted);">Last Physical Button Press</span>
+              <div id="brgy-dash-last-press" style="font-size: 14px; font-weight: 700; color: var(--text-primary); margin-top: 6px;">None recorded</div>
+              <span id="brgy-dash-total-presses" style="font-size: 11px; color: var(--text-secondary);">0 recorded events</span>
+            </div>
+          </div>
 
-              <!-- Leaflet Map Container for Drawing Flood Zones -->
-              <div style="position: relative; border-radius: 12px; overflow: hidden; border: 2px solid var(--border-color);">
-                <div id="brgy-flood-draw-map" style="width: 100%; height: 430px; background: #e2e8f0;"></div>
-                <div id="flood-draw-helper-tip" style="position: absolute; bottom: 12px; left: 12px; right: 12px; z-index: 500; background: rgba(15, 23, 42, 0.86); color: white; padding: 8px 14px; border-radius: 8px; font-size: 12px; display: flex; align-items: center; justify-content: space-between; pointer-events: none;">
-                  <span><i class="fa-solid fa-circle-info" style="color: #38bdf8; margin-right: 6px;"></i> <span id="flood-draw-instruction-text">Hold left-click and drag on the map to draw/circle the flooded area.</span></span>
-                  <span id="flood-draw-coords-badge" style="font-weight: 700; color: #fde047;">No area drawn yet</span>
-                </div>
+          <div style="display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; align-items: start; margin-bottom: 18px;">
+            <!-- Submitted Flood Reports to MDRRMO -->
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px;">
+              <h3 style="margin: 0 0 12px 0; font-size: 14px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-house-flood-water" style="color: #0284c7;"></i>
+                <span>Submitted Flood Reports (Status in MDRRMO)</span>
+              </h3>
+              <div class="data-table-wrapper" style="max-height: 230px; overflow-y: auto;">
+                <table class="data-table" style="font-size: 12px;">
+                  <thead>
+                    <tr>
+                      <th>Date/Time</th>
+                      <th>Location &amp; Polygon</th>
+                      <th>Severity</th>
+                      <th>MDRRMO Status</th>
+                      <th>Responder</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="brgy-submitted-flood-tbody">
+                    <tr><td colspan="6" class="text-center" style="padding: 16px; color: var(--text-muted);">No flood reports submitted yet.</td></tr>
+                  </tbody>
+                </table>
               </div>
             </div>
 
-            <!-- RIGHT: Emergency Options (MDRRMO Backup + Kabarangay Alert) -->
-            <div style="display: flex; flex-direction: column; gap: 16px;">
-              <div style="background: var(--bg-card); padding: 20px; border-radius: 14px; border: 1px solid var(--border-color); box-shadow: 0 2px 12px rgba(0,0,0,0.04);">
-                <h3 style="margin: 0 0 14px 0; font-size: 15px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
-                  <i class="fa-solid fa-sliders" style="color: #ef4444;"></i>
-                  <span>2. Select Emergency Actions &amp; Details</span>
-                </h3>
-
-                <form id="brgy-assist-form">
-                  <!-- Option Checkboxes -->
-                  <div style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px;">
-                    <label style="display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 10px; border: 1.5px solid #fecaca; background: #fef2f2; cursor: pointer;">
-                      <input type="checkbox" id="chk-send-mdrrmo-backup" checked style="margin-top: 3px; width: 17px; height: 17px; accent-color: #dc2626; cursor: pointer;" />
-                      <div>
-                        <div style="font-weight: 700; font-size: 13px; color: #991b1b;">
-                          <i class="fa-solid fa-truck-fast"></i> Send Emergency Assistance / Backup Request to MDRRMO
-                        </div>
-                        <div style="font-size: 11px; color: #b91c1c; margin-top: 2px;">
-                          Alerts MDRRMO Command Center immediately with your barangay's backup request and flooded map coordinates.
-                        </div>
-                      </div>
-                    </label>
-
-                    <label style="display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 10px; border: 1.5px solid #bfdbfe; background: #eff6ff; cursor: pointer;">
-                      <input type="checkbox" id="chk-alert-kabarangay-flood" checked style="margin-top: 3px; width: 17px; height: 17px; accent-color: #2563eb; cursor: pointer;" />
-                      <div>
-                        <div style="font-weight: 700; font-size: 13px; color: #1e40af;">
-                          <i class="fa-solid fa-bullhorn"></i> Alert Kabarangay &amp; Show Drawn Flood Zone on Citizen Map
-                        </div>
-                        <div style="font-size: 11px; color: #1d4ed8; margin-top: 2px;">
-                          Sends a live Flood Warning notification to residents and highlights the exact flooded shape on their map.
-                        </div>
-                      </div>
-                    </label>
-                  </div>
-
-                  <!-- Flood Severity Level -->
-                  <div class="form-group" style="margin-bottom: 14px;">
-                    <label style="display: block; margin-bottom: 6px; color: var(--text-primary); font-size: 12px; font-weight: 700;">Flood Water Level / Severity</label>
-                    <select id="brgy-flood-severity" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--bg-body); border: 1px solid var(--border-color); color: var(--text-primary); font-weight: 600; font-size: 13px;">
-                      <option value="moderate">🟡 Moderate — Ankle to Knee Deep (Caution / Passable)</option>
-                      <option value="high" selected>🟠 High — Waist Deep (Evacuate Low-Lying Areas)</option>
-                      <option value="critical">🔴 Critical — Chest to Roof Deep (Immediate Rescue Needed)</option>
-                    </select>
-                  </div>
-
-                  <!-- Specific Purok / Sitio / Street -->
-                  <div class="form-group" style="margin-bottom: 14px;">
-                    <label style="display: block; margin-bottom: 6px; color: var(--text-primary); font-size: 12px; font-weight: 700;">Exact Flooded Location (Sitio / Purok / Street)</label>
-                    <input type="text" id="brgy-flood-location" placeholder="e.g. Sitio Centro / Purok 2 near Riverbank" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--bg-body); border: 1px solid var(--border-color); color: var(--text-primary); font-size: 13px;" required />
-                  </div>
-
-                  <!-- Quick Preset Templates -->
-                  <div style="margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px;">
-                    <button type="button" class="flood-preset-btn" data-preset="Mataas na baha sa kalsada at kabahayan. Kailangan ng rescue boat at evacuation backup mula sa MDRRMO. Pinapayuhan ang mga kabarangay na umiwas sa lugar at lumikas sa evacuation center." style="font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-body); color: var(--text-secondary); cursor: pointer;">
-                      🌊 Rising Flood + Rescue Backup
-                    </button>
-                    <button type="button" class="flood-preset-btn" data-preset="Hindi na madaanan ang kalsada dahil sa baha. Mag-ingat ang lahat ng kabarangay at gumamit ng alternatibong ruta." style="font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-body); color: var(--text-secondary); cursor: pointer;">
-                      🚧 Impassable Flooded Road
-                    </button>
-                    <button type="button" class="flood-preset-btn" data-preset="Agarangkailangan ng MDRRMO emergency backup at rescue team sa binabahang bahagi ng barangay." style="font-size: 11px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-body); color: var(--text-secondary); cursor: pointer;">
-                      🚨 Urgent MDRRMO Backup
-                    </button>
-                  </div>
-
-                  <!-- Description / Message -->
-                  <div class="form-group" style="margin-bottom: 16px;">
-                    <label style="display: block; margin-bottom: 6px; color: var(--text-primary); font-size: 12px; font-weight: 700;">Emergency Details &amp; Kabarangay Warning Message</label>
-                    <textarea id="brgy-assist-desc" rows="3" required placeholder="Ilagay ang detalye ng baha, sitwasyon, at babala para sa MDRRMO at mga kabarangay..." style="width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--bg-body); border: 1px solid var(--border-color); color: var(--text-primary); font-family: inherit; font-size: 13px; resize: vertical;"></textarea>
-                  </div>
-
-                  <button type="submit" class="action-btn accept-btn" style="width: 100%; padding: 14px; font-size: 14px; background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%); color: white; border: none; border-radius: 10px; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 14px rgba(220, 38, 38, 0.3);">
-                    <i class="fa-solid fa-paper-plane"></i> SEND MDRRMO BACKUP &amp; ALERT KABARANGAY
-                  </button>
-                </form>
+            <!-- Barangay-Specific Community Notifications -->
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px;">
+              <h3 style="margin: 0 0 12px 0; font-size: 14px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-bullhorn" style="color: #f59e0b;"></i>
+                <span>Barangay Community Notifications</span>
+              </h3>
+              <div id="brgy-community-notifs-list" style="display: flex; flex-direction: column; gap: 8px; max-height: 230px; overflow-y: auto;">
+                <div style="font-size: 12px; color: var(--text-muted); text-align: center; padding: 16px;">No barangay community notifications yet.</div>
               </div>
+            </div>
+          </div>
 
-              <!-- Active Flood Zones List -->
-              <div style="background: var(--bg-card); padding: 16px 20px; border-radius: 14px; border: 1px solid var(--border-color);">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                  <h4 style="margin: 0; font-size: 13px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
-                    <i class="fa-solid fa-water" style="color: #0284c7;"></i> Active Drawn Flood Zones
-                  </h4>
-                  <span id="active-flood-zones-count" style="font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 12px; background: #e0f2fe; color: #0369a1;">0 Active</span>
-                </div>
-                <div id="brgy-active-flood-zones-list" style="display: flex; flex-direction: column; gap: 8px; max-height: 180px; overflow-y: auto;">
-                  <div style="font-size: 12px; color: var(--text-muted); text-align: center; padding: 12px;">No active flood zones drawn yet.</div>
-                </div>
+          <div style="display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; align-items: start;">
+            <!-- Submitted Assistance Requests to MDRRMO -->
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px;">
+              <h3 style="margin: 0 0 12px 0; font-size: 14px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-hand-holding-medical" style="color: #ef4444;"></i>
+                <span>Submitted MDRRMO / Responder Assistance Requests</span>
+              </h3>
+              <div class="data-table-wrapper" style="max-height: 230px; overflow-y: auto;">
+                <table class="data-table" style="font-size: 12px;">
+                  <thead>
+                    <tr>
+                      <th>Date/Time</th>
+                      <th>Assistance Type</th>
+                      <th>Location &amp; People</th>
+                      <th>MDRRMO Status</th>
+                      <th>Responder</th>
+                    </tr>
+                  </thead>
+                  <tbody id="brgy-submitted-assist-tbody">
+                    <tr><td colspan="5" class="text-center" style="padding: 16px; color: var(--text-muted);">No assistance requests submitted yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Physical Button Event History -->
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px;">
+              <h3 style="margin: 0 0 12px 0; font-size: 14px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-clock-rotate-left" style="color: #6366f1;"></i>
+                <span>ESP32 Button Event History</span>
+              </h3>
+              <div class="data-table-wrapper" style="max-height: 230px; overflow-y: auto;">
+                <table class="data-table" style="font-size: 12px;">
+                  <thead>
+                    <tr>
+                      <th>Timestamp</th>
+                      <th>Device ID</th>
+                      <th>Status</th>
+                      <th>Linked Report</th>
+                    </tr>
+                  </thead>
+                  <tbody id="brgy-button-events-tbody">
+                    <tr><td colspan="4" class="text-center" style="padding: 16px; color: var(--text-muted);">No button press events yet.</td></tr>
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Pane 9: Assistance Requests (MDRRMO Admin view) -->
+        <!-- Pane 9: Barangay Flood Reports & Assistance Requests Management (MDRRMO Admin view) -->
         <div class="tab-pane" id="pane-assistance_requests">
-          <div class="data-table-container">
+          <div class="pane-header" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
+            <div>
+              <h2 style="margin: 0; color: var(--text-primary); display: flex; align-items: center; gap: 10px;">
+                <i class="fa-solid fa-building-shield" style="color: #ef4444;"></i>
+                <span>MDRRMO Barangay Flood Reports &amp; Assistance Requests</span>
+              </h2>
+              <p style="margin: 4px 0 0 0; font-size: 13px; color: var(--text-secondary);">
+                Verify or reject submitted barangay reports, update status, manually assign responders, and send targeted community notifications to affected barangays.
+              </p>
+            </div>
+          </div>
+
+          <!-- MDRRMO Section 1: Barangay Flood Reports -->
+          <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px; margin-bottom: 20px;">
+            <h3 style="margin: 0 0 12px 0; font-size: 15px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+              <i class="fa-solid fa-house-flood-water" style="color: #0284c7;"></i>
+              <span>1. Barangay Flood Reports (Polygon &amp; Severity)</span>
+            </h3>
             <div class="data-table-wrapper">
-              <table class="data-table">
+              <table class="data-table" style="font-size: 12px;">
                 <thead>
                   <tr>
-                    <th>Date</th>
-                    <th>Barangay</th>
-                    <th>Requested By</th>
-                    <th>Description</th>
+                    <th>Date/Time</th>
+                    <th>Barangay &amp; Official</th>
+                    <th>Location &amp; Polygon</th>
+                    <th>Severity</th>
+                    <th>Description &amp; Photo</th>
                     <th>Status</th>
-                    <th>Actions</th>
+                    <th>Assign Responder</th>
+                    <th>MDRRMO Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="mdrrmo-flood-reports-tbody">
+                  <tr><td colspan="8" class="text-center" style="padding: 20px; color: var(--text-muted);">No barangay flood reports submitted yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- MDRRMO Section 2: Barangay Responder / Assistance Requests -->
+          <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px; margin-bottom: 20px;">
+            <h3 style="margin: 0 0 12px 0; font-size: 15px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+              <i class="fa-solid fa-hand-holding-medical" style="color: #ef4444;"></i>
+              <span>2. Barangay Assistance Requests (Separate from Flood Reports)</span>
+            </h3>
+            <div class="data-table-wrapper">
+              <table class="data-table" style="font-size: 12px;">
+                <thead>
+                  <tr>
+                    <th>Date/Time</th>
+                    <th>Barangay &amp; Official</th>
+                    <th>Assistance Type</th>
+                    <th>Exact Location &amp; People</th>
+                    <th>Description &amp; Photo</th>
+                    <th>Status</th>
+                    <th>Assign Responder</th>
+                    <th>MDRRMO Actions</th>
                   </tr>
                 </thead>
                 <tbody id="assistance-tbody">
                   <tr>
-                    <td colspan="6" class="text-center" style="padding: 24px">
+                    <td colspan="8" class="text-center" style="padding: 20px; color: var(--text-muted);">
                       No assistance requests pending.
                     </td>
                   </tr>
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          <!-- MDRRMO Section 3: Send Barangay-Scoped Community Notification -->
+          <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; padding: 18px;">
+            <h3 style="margin: 0 0 12px 0; font-size: 15px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+              <i class="fa-solid fa-bullhorn" style="color: #f59e0b;"></i>
+              <span>3. Send Community Notification to Affected Barangay</span>
+            </h3>
+            <form id="mdrrmo-brgy-notif-form" style="display: grid; grid-template-columns: 1fr 1fr 2fr auto; gap: 12px; align-items: end;">
+              <div class="form-group" style="margin: 0;">
+                <label>Target Barangay</label>
+                <input type="text" id="mdrrmo-notif-barangay" class="input-text" placeholder="e.g. Buneg" value="Buneg" required />
+              </div>
+              <div class="form-group" style="margin: 0;">
+                <label>Notification Title</label>
+                <input type="text" id="mdrrmo-notif-title" class="input-text" placeholder="e.g. Verified Flood Advisory" required />
+              </div>
+              <div class="form-group" style="margin: 0;">
+                <label>Community Warning Message</label>
+                <input type="text" id="mdrrmo-notif-message" class="input-text" placeholder="Message for residents and officials of the selected barangay..." required />
+              </div>
+              <button type="submit" class="btn btn-primary" style="height: 40px; white-space: nowrap;">
+                <i class="fa-solid fa-paper-plane"></i> Notify Barangay
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- MODAL: BARANGAY EMERGENCY REPORT (Opened by ESP32 Physical Push Button) -->
+        <div id="modal-brgy-emergency-report" class="modal-overlay hidden" style="z-index: 10050;">
+          <div class="modal-content" style="max-width: 920px; width: 95%; max-height: 92vh; overflow-y: auto; padding: 24px;">
+            <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #e2e8f0; padding-bottom: 14px;">
+              <div>
+                <div style="display: flex; align-items: center; gap: 10px;">
+                  <span style="background: #fee2e2; color: #dc2626; width: 36px; height: 36px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; font-size: 18px;">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                  </span>
+                  <div>
+                    <h3 style="margin: 0; font-size: 20px; font-weight: 800; color: #0f172a; letter-spacing: -0.3px;">BARANGAY EMERGENCY REPORT</h3>
+                    <div id="brgy-modal-event-meta" style="font-size: 12px; color: #64748b; font-weight: 600;">
+                      Triggered via ESP32 Physical Button &bull; Barangay Buneg
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <button type="button" class="close-modal-btn" id="btn-close-brgy-emergency-modal" title="Close Modal">
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+
+            <!-- STEP 1: CHOICE VIEW ("Ano ang nais mong i-report?") -->
+            <div id="brgy-report-choice-view" style="padding: 12px 0;">
+              <h4 style="text-align: center; font-size: 18px; font-weight: 700; color: #1e293b; margin: 8px 0 20px 0;">
+                Ano ang nais mong i-report?
+              </h4>
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px;">
+                <!-- Option A: MAY BAHA DITO / FLOODED -->
+                <button type="button" id="btn-choice-flood-report" style="text-align: left; padding: 24px; border-radius: 16px; border: 2px solid #0284c7; background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%); cursor: pointer; transition: all 0.2s; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 4px 14px rgba(2, 132, 199, 0.12);">
+                  <div style="width: 52px; height: 52px; border-radius: 14px; background: #0284c7; color: white; display: flex; align-items: center; justify-content: center; font-size: 24px;">
+                    <i class="fa-solid fa-house-flood-water"></i>
+                  </div>
+                  <div>
+                    <div style="font-size: 17px; font-weight: 800; color: #0c4a6e; margin-bottom: 6px;">
+                      A. MAY BAHA DITO / FLOODED
+                    </div>
+                    <div style="font-size: 13px; color: #0369a1; line-height: 1.45;">
+                      Buksan ang interactive map at polygon drawing tool upang markahan ang aktwal na binabahang lugar, piliin ang flood severity (Low, Moderate, High, Critical), at mag-submit ng Flood Report.
+                    </div>
+                  </div>
+                </button>
+
+                <!-- Option B: REQUEST MDRRMO / RESPONDER ASSISTANCE -->
+                <button type="button" id="btn-choice-assistance-request" style="text-align: left; padding: 24px; border-radius: 16px; border: 2px solid #dc2626; background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%); cursor: pointer; transition: all 0.2s; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 4px 14px rgba(220, 38, 38, 0.12);">
+                  <div style="width: 52px; height: 52px; border-radius: 14px; background: #dc2626; color: white; display: flex; align-items: center; justify-content: center; font-size: 24px;">
+                    <i class="fa-solid fa-truck-medical"></i>
+                  </div>
+                  <div>
+                    <div style="font-size: 17px; font-weight: 800; color: #7f1d1d; margin-bottom: 6px;">
+                      B. REQUEST MDRRMO / RESPONDER ASSISTANCE
+                    </div>
+                    <div style="font-size: 13px; color: #b91c1c; line-height: 1.45;">
+                      Humiling ng Medical Assistance, Rescue Team, Additional Responders / Backup, Evacuation Assistance, o iba pang tulong mula sa MDRRMO Command Center.
+                    </div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <!-- STEP 2A: FLOOD REPORT FORM ("A. MAY BAHA DITO / FLOODED") -->
+            <div id="brgy-flood-report-form-view" class="hidden">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <button type="button" class="btn btn-secondary" id="btn-back-from-flood-form" style="padding: 6px 12px; font-size: 12px;">
+                  <i class="fa-solid fa-arrow-left"></i> Back to Options
+                </button>
+                <span style="font-size: 13px; font-weight: 800; color: #0284c7;">
+                  <i class="fa-solid fa-house-flood-water"></i> OPTION A: MAY BAHA DITO / FLOODED
+                </span>
+              </div>
+
+              <div style="display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; align-items: start;">
+                <!-- Polygon Map Column -->
+                <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 12px;">
+                  <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; align-items: center;">
+                    <button type="button" class="flood-draw-tool-btn active" data-draw-mode="polygon" style="padding: 6px 11px; border-radius: 7px; border: 1.5px solid #2563eb; background: #2563eb; color: white; font-size: 12px; font-weight: 600; cursor: pointer;">
+                      <i class="fa-solid fa-draw-polygon"></i> Draw Polygon
+                    </button>
+                    <button type="button" class="flood-draw-tool-btn" data-draw-mode="edit" style="padding: 6px 11px; border-radius: 7px; border: 1.5px solid #cbd5e1; background: white; color: #0f172a; font-size: 12px; font-weight: 600; cursor: pointer;">
+                      <i class="fa-solid fa-pen-to-square"></i> Edit Polygon
+                    </button>
+                    <button type="button" class="flood-draw-tool-btn" data-draw-mode="freehand" style="padding: 6px 11px; border-radius: 7px; border: 1.5px solid #cbd5e1; background: white; color: #0f172a; font-size: 12px; font-weight: 600; cursor: pointer;">
+                      <i class="fa-solid fa-pen-nib"></i> Freehand Polygon
+                    </button>
+                    <button type="button" id="btn-clear-flood-shape" style="margin-left: auto; padding: 6px 11px; border-radius: 7px; border: 1px solid #fca5a5; background: #fef2f2; color: #dc2626; font-size: 12px; font-weight: 600; cursor: pointer;">
+                      <i class="fa-solid fa-trash-can"></i> Delete Polygon
+                    </button>
+                  </div>
+
+                  <div style="position: relative; border-radius: 10px; overflow: hidden; border: 1.5px solid #94a3b8;">
+                    <div id="brgy-flood-draw-map" style="width: 100%; height: 350px; background: #e2e8f0;"></div>
+                    <div style="position: absolute; bottom: 8px; left: 8px; right: 8px; z-index: 500; background: rgba(15, 23, 42, 0.88); color: white; padding: 6px 12px; border-radius: 7px; font-size: 11px; display: flex; justify-content: space-between; align-items: center; pointer-events: none;">
+                      <span id="flood-draw-instruction-text">Click points on the map to draw the flooded polygon area.</span>
+                      <span id="flood-draw-coords-badge" style="font-weight: 700; color: #fde047;">0 vertices</span>
+                    </div>
+                  </div>
+                  <div style="margin-top: 8px; display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: #475569;">
+                    <span>GPS Reference: <strong id="flood-gps-display" class="font-mono">16.1187, 120.5668</strong></span>
+                    <button type="button" id="btn-flood-use-gps" style="background: none; border: none; color: #2563eb; font-weight: 700; cursor: pointer; font-size: 11px;">
+                      <i class="fa-solid fa-location-crosshairs"></i> Center on Barangay GPS
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Flood Report Form Fields -->
+                <form id="brgy-flood-report-form" style="display: flex; flex-direction: column; gap: 12px;">
+                  <div class="form-group" style="margin: 0;">
+                    <label>Exact Flooded Location (Sitio / Purok / Street)</label>
+                    <input type="text" id="brgy-flood-location" class="input-text" placeholder="e.g. Sitio Centro, Barangay Buneg" required />
+                  </div>
+
+                  <div class="form-group" style="margin: 0;">
+                    <label>Flood Severity</label>
+                    <select id="brgy-flood-severity" class="select-dropdown" required>
+                      <option value="low">🟢 Low (Ankle Deep / Passable)</option>
+                      <option value="moderate">🟡 Moderate (Knee Deep / Caution)</option>
+                      <option value="high" selected>🟠 High (Waist Deep / Evacuate Low-Lying Areas)</option>
+                      <option value="critical">🔴 Critical (Chest–Roof Deep / Immediate Rescue)</option>
+                    </select>
+                  </div>
+
+                  <div class="form-group" style="margin: 0;">
+                    <label>Description &amp; Situation Details</label>
+                    <textarea id="brgy-flood-desc" class="textarea-input" rows="3" placeholder="Describe the flood level, affected households, road accessibility..." required></textarea>
+                  </div>
+
+                  <div class="form-group" style="margin: 0;">
+                    <label>Optional Photo Attachment</label>
+                    <input type="file" id="brgy-flood-photo" accept="image/*" class="input-text" style="padding: 6px;" />
+                  </div>
+
+                  <div class="form-group" style="margin: 0;">
+                    <label>GeoJSON Polygon Coordinates Preview</label>
+                    <textarea id="brgy-flood-geojson-preview" class="input-text font-mono" rows="2" readonly style="font-size: 10px; background: #f1f5f9; color: #334155;" placeholder="Draw a polygon on the map to generate GeoJSON coordinates..."></textarea>
+                  </div>
+
+                  <button type="submit" id="btn-submit-flood-report" class="btn btn-primary" style="width: 100%; padding: 12px; font-size: 14px; font-weight: 800; background: #0284c7;">
+                    <i class="fa-solid fa-paper-plane"></i> Submit Flood Report
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <!-- STEP 2B: ASSISTANCE REQUEST FORM ("B. REQUEST MDRRMO / RESPONDER ASSISTANCE") -->
+            <div id="brgy-assistance-form-view" class="hidden">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <button type="button" class="btn btn-secondary" id="btn-back-from-assist-form" style="padding: 6px 12px; font-size: 12px;">
+                  <i class="fa-solid fa-arrow-left"></i> Back to Options
+                </button>
+                <span style="font-size: 13px; font-weight: 800; color: #dc2626;">
+                  <i class="fa-solid fa-truck-medical"></i> OPTION B: REQUEST MDRRMO / RESPONDER ASSISTANCE
+                </span>
+              </div>
+
+              <form id="brgy-assist-form" style="display: flex; flex-direction: column; gap: 14px;">
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+                  <div class="form-group" style="margin: 0;">
+                    <label>Assistance Type Needed</label>
+                    <select id="brgy-assist-type" class="select-dropdown" required>
+                      <option value="Medical Assistance">Medical Assistance</option>
+                      <option value="Rescue Team">Rescue Team</option>
+                      <option value="Additional Responders / Backup" selected>Additional Responders / Backup</option>
+                      <option value="Evacuation Assistance">Evacuation Assistance</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+
+                  <div class="form-group" style="margin: 0;">
+                    <label>Number of Affected People (If Known)</label>
+                    <input type="text" id="brgy-assist-people" class="input-text" placeholder="e.g. 15 individuals / 4 families" />
+                  </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 14px;">
+                  <div class="form-group" style="margin: 0;">
+                    <label>Exact Location (Sitio / Purok / Landmark)</label>
+                    <input type="text" id="brgy-assist-location" class="input-text" placeholder="e.g. Purok 3 near Barangay Hall, Brgy. Buneg" required />
+                  </div>
+                  <div class="form-group" style="margin: 0;">
+                    <label>Latitude</label>
+                    <input type="number" step="any" id="brgy-assist-lat" class="input-text" value="16.1187" required />
+                  </div>
+                  <div class="form-group" style="margin: 0;">
+                    <label>Longitude</label>
+                    <input type="number" step="any" id="brgy-assist-lng" class="input-text" value="120.5668" required />
+                  </div>
+                </div>
+
+                <div class="form-group" style="margin: 0;">
+                  <label>Description &amp; Assistance Details</label>
+                  <textarea id="brgy-assist-desc" class="textarea-input" rows="3" placeholder="Provide complete situation details so MDRRMO can verify and assign the appropriate responders..." required></textarea>
+                </div>
+
+                <div class="form-group" style="margin: 0;">
+                  <label>Optional Photo Attachment</label>
+                  <input type="file" id="brgy-assist-photo" accept="image/*" class="input-text" style="padding: 6px;" />
+                </div>
+
+                <button type="submit" id="btn-submit-assist-request" class="btn btn-danger" style="width: 100%; padding: 13px; font-size: 14px; font-weight: 800;">
+                  <i class="fa-solid fa-paper-plane"></i> Submit Assistance Request
+                </button>
+              </form>
             </div>
           </div>
         </div>
@@ -1368,6 +1609,147 @@
               <button class="call-decline-btn" id="btn-decline-dash-call">
                 <i class="fa-solid fa-phone-slash"></i> Decline
               </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pane: Barangay & MDRRMO Rescue Vehicle Management -->
+        <div class="tab-pane" id="pane-rescue_vehicles">
+          <div style="display: flex; flex-direction: column; gap: 18px; padding-bottom: 28px;">
+            <!-- Header Banner -->
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 14px; padding: 18px 22px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; box-shadow: var(--shadow-sm);">
+              <div>
+                <h2 style="margin: 0; font-size: 20px; font-weight: 800; color: var(--text-primary); display: flex; align-items: center; gap: 10px;">
+                  <i class="fa-solid fa-van-shuttle" style="color: #dc2626;"></i>
+                  <span id="rv-dashboard-heading">Barangay Rescue Vehicle Management</span>
+                </h2>
+                <p id="rv-dashboard-subheading" style="margin: 4px 0 0 0; font-size: 13px; color: var(--text-secondary);">
+                  Register, update, monitor, and coordinate barangay rescue vehicles for emergency response.
+                </p>
+              </div>
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <button type="button" id="btn-refresh-rescue-vehicles" class="btn btn-secondary" style="padding: 9px 14px; font-size: 13px; font-weight: 700;">
+                  <i class="fa-solid fa-rotate"></i> Refresh
+                </button>
+                <button type="button" id="btn-open-add-vehicle-modal" class="btn btn-primary" style="padding: 10px 18px; font-size: 13px; font-weight: 800; background: #dc2626; border-color: #dc2626;">
+                  <i class="fa-solid fa-plus"></i> Add Rescue Vehicle
+                </button>
+              </div>
+            </div>
+
+            <!-- 4 Summary KPI Cards -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px;">
+              <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-left: 5px solid #2563eb; border-radius: 12px; padding: 16px 18px; box-shadow: var(--shadow-sm); display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                  <div style="font-size: 11px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px;">Total Vehicles</div>
+                  <div id="rv-stat-total" style="font-size: 28px; font-weight: 900; color: var(--text-primary); margin-top: 4px;">0</div>
+                  <div style="font-size: 11px; color: var(--text-secondary);">Active registered fleet</div>
+                </div>
+                <div style="width: 44px; height: 44px; border-radius: 12px; background: rgba(37, 99, 235, 0.1); color: #2563eb; display: flex; align-items: center; justify-content: center; font-size: 20px;">
+                  <i class="fa-solid fa-van-shuttle"></i>
+                </div>
+              </div>
+
+              <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-left: 5px solid #16a34a; border-radius: 12px; padding: 16px 18px; box-shadow: var(--shadow-sm); display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                  <div style="font-size: 11px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px;">Available Vehicles</div>
+                  <div id="rv-stat-available" style="font-size: 28px; font-weight: 900; color: #16a34a; margin-top: 4px;">0</div>
+                  <div style="font-size: 11px; color: var(--text-secondary);">Ready for emergency response</div>
+                </div>
+                <div style="width: 44px; height: 44px; border-radius: 12px; background: rgba(22, 163, 74, 0.1); color: #16a34a; display: flex; align-items: center; justify-content: center; font-size: 20px;">
+                  <i class="fa-solid fa-circle-check"></i>
+                </div>
+              </div>
+
+              <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-left: 5px solid #ea580c; border-radius: 12px; padding: 16px 18px; box-shadow: var(--shadow-sm); display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                  <div style="font-size: 11px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px;">On-Duty Vehicles</div>
+                  <div id="rv-stat-onduty" style="font-size: 28px; font-weight: 900; color: #ea580c; margin-top: 4px;">0</div>
+                  <div style="font-size: 11px; color: var(--text-secondary);">Currently deployed / assigned</div>
+                </div>
+                <div style="width: 44px; height: 44px; border-radius: 12px; background: rgba(234, 88, 12, 0.1); color: #ea580c; display: flex; align-items: center; justify-content: center; font-size: 20px;">
+                  <i class="fa-solid fa-truck-fast"></i>
+                </div>
+              </div>
+
+              <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-left: 5px solid #ca8a04; border-radius: 12px; padding: 16px 18px; box-shadow: var(--shadow-sm); display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                  <div style="font-size: 11px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px;">Under Maintenance</div>
+                  <div id="rv-stat-maintenance" style="font-size: 28px; font-weight: 900; color: #ca8a04; margin-top: 4px;">0</div>
+                  <div style="font-size: 11px; color: var(--text-secondary);">Servicing / unavailable</div>
+                </div>
+                <div style="width: 44px; height: 44px; border-radius: 12px; background: rgba(202, 138, 4, 0.1); color: #ca8a04; display: flex; align-items: center; justify-content: center; font-size: 20px;">
+                  <i class="fa-solid fa-screwdriver-wrench"></i>
+                </div>
+              </div>
+            </div>
+
+            <!-- Search & Filter Bar -->
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; box-shadow: var(--shadow-sm);">
+              <div style="position: relative; flex: 1; min-width: 240px;">
+                <i class="fa-solid fa-magnifying-glass" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
+                <input type="text" id="rv-search-input" placeholder="Search by vehicle name or plate number..." style="width: 100%; padding: 9px 12px 9px 36px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-body); color: var(--text-primary); font-size: 13px;" />
+              </div>
+              <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
+                <select id="rv-filter-barangay" style="padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-body); color: var(--text-primary); font-size: 13px; font-weight: 600;">
+                  <option value="all">All Barangays</option>
+                </select>
+                <select id="rv-filter-type" style="padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-body); color: var(--text-primary); font-size: 13px;">
+                  <option value="all">All Vehicle Types</option>
+                  <option value="Rescue Vehicle">Rescue Vehicle</option>
+                  <option value="Ambulance">Ambulance</option>
+                  <option value="Fire Truck">Fire Truck</option>
+                  <option value="Patrol Vehicle">Patrol Vehicle</option>
+                  <option value="Rescue Boat">Rescue Boat</option>
+                  <option value="Utility / Transport">Utility / Transport</option>
+                  <option value="Other">Other</option>
+                </select>
+                <select id="rv-filter-status" style="padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-body); color: var(--text-primary); font-size: 13px;">
+                  <option value="all">All Availability</option>
+                  <option value="Available">Available</option>
+                  <option value="On Duty">On Duty</option>
+                  <option value="Under Maintenance">Under Maintenance</option>
+                  <option value="Unavailable">Unavailable</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Vehicle Cards Grid -->
+            <div id="rescue-vehicles-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 16px;">
+              <!-- Populated dynamically -->
+            </div>
+
+            <!-- Vehicle Assignment & Return History -->
+            <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 14px; padding: 18px 20px; box-shadow: var(--shadow-sm);">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <div>
+                  <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+                    <i class="fa-solid fa-clock-rotate-left" style="color: #2563eb;"></i> Rescue Vehicle Assignment &amp; Return History
+                  </h3>
+                  <p style="margin: 3px 0 0 0; font-size: 12px; color: var(--text-secondary);">
+                    Permanent audit log of vehicle deployments, incident assignments, status updates, and returns (preserved even after a vehicle is removed from the active list).
+                  </p>
+                </div>
+              </div>
+              <div class="data-table-wrapper" style="max-height: 320px; overflow-y: auto;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Assigned At</th>
+                      <th>Vehicle &amp; Plate No.</th>
+                      <th>Barangay</th>
+                      <th>Action</th>
+                      <th>Incident ID</th>
+                      <th>Status Change</th>
+                      <th>Coordinated By</th>
+                      <th>Returned At</th>
+                    </tr>
+                  </thead>
+                  <tbody id="rv-history-tbody">
+                    <tr><td colspan="8" class="text-center" style="padding: 20px; color: var(--text-muted);">No vehicle assignment records yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
@@ -1466,6 +1848,134 @@
               onclick="window.dashCloseResponderModal()"
             >
               Cancel
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Add / Edit Rescue Vehicle Modal -->
+    <div id="modal-rescue-vehicle" class="modal-overlay hidden" style="z-index: 99995;">
+      <div class="modal-content" style="max-width: 600px; width: 95%; background: #ffffff; color: #0f172a; border-radius: 16px; border: 1px solid var(--border-color); box-shadow: 0 20px 50px rgba(0,0,0,0.35); overflow: hidden;">
+        <div class="modal-header" style="padding: 18px 22px; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
+          <h3 id="rv-modal-title" style="margin: 0; font-size: 18px; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 8px;">
+            <i class="fa-solid fa-van-shuttle" style="color: #dc2626;"></i> Add Rescue Vehicle
+          </h3>
+          <button type="button" class="close-modal-btn" id="btn-close-rv-modal" style="background: none; border: none; font-size: 20px; cursor: pointer; color: #64748b;">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <form id="rescue-vehicle-form" style="padding: 20px 22px; max-height: 80vh; overflow-y: auto;">
+          <input type="hidden" id="rv-form-id" />
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px;">
+            <div class="form-group" style="margin: 0;">
+              <label style="font-size: 12px; font-weight: 800; color: #334155;">VEHICLE NAME *</label>
+              <input type="text" id="rv-form-name" class="input-text" placeholder="e.g., Buneg Rescue Truck 1" required />
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label style="font-size: 12px; font-weight: 800; color: #334155;">VEHICLE TYPE *</label>
+              <select id="rv-form-type" class="select-dropdown" required>
+                <option value="Rescue Vehicle">Rescue Vehicle</option>
+                <option value="Ambulance">Ambulance</option>
+                <option value="Fire Truck">Fire Truck</option>
+                <option value="Patrol Vehicle">Patrol Vehicle</option>
+                <option value="Rescue Boat">Rescue Boat</option>
+                <option value="Utility / Transport">Utility / Transport</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px;">
+            <div class="form-group" style="margin: 0;">
+              <label style="font-size: 12px; font-weight: 800; color: #334155;">PLATE NUMBER *</label>
+              <input type="text" id="rv-form-plate" class="input-text" placeholder="e.g., SJA-4821" required />
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label style="font-size: 12px; font-weight: 800; color: #334155;">ASSIGNED BARANGAY *</label>
+              <input type="text" id="rv-form-barangay" class="input-text" placeholder="e.g., Buneg" required />
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px;">
+            <div class="form-group" style="margin: 0;">
+              <label style="font-size: 12px; font-weight: 800; color: #334155;">AVAILABILITY STATUS *</label>
+              <select id="rv-form-status" class="select-dropdown" required>
+                <option value="Available">Available</option>
+                <option value="On Duty">On Duty</option>
+                <option value="Under Maintenance">Under Maintenance</option>
+                <option value="Unavailable">Unavailable</option>
+              </select>
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label style="font-size: 12px; font-weight: 800; color: #334155;">VEHICLE CAPACITY (OPTIONAL)</label>
+              <input type="text" id="rv-form-capacity" class="input-text" placeholder="e.g., 8 passengers / 1.5 tons" />
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 14px;">
+            <label style="font-size: 12px; font-weight: 800; color: #334155;">VEHICLE PHOTO (OPTIONAL)</label>
+            <input type="file" id="rv-form-photo" accept="image/*" class="input-text" style="padding: 8px;" />
+            <div id="rv-form-photo-preview-box" class="hidden" style="margin-top: 8px; display: flex; align-items: center; gap: 10px;">
+              <img id="rv-form-photo-preview" src="" alt="Vehicle Preview" style="height: 56px; width: 84px; object-fit: cover; border-radius: 8px; border: 1px solid #cbd5e1;" />
+              <button type="button" id="btn-rv-clear-photo" class="btn btn-secondary" style="padding: 4px 10px; font-size: 11px;">Remove Photo</button>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 18px;">
+            <label style="font-size: 12px; font-weight: 800; color: #334155;">DESCRIPTION / REMARKS (OPTIONAL)</label>
+            <textarea id="rv-form-description" rows="3" class="input-text" placeholder="Equipment onboard (stretcher, life vests, winch), condition notes, or deployment remarks..."></textarea>
+          </div>
+
+          <div class="modal-actions" style="display: flex; justify-content: flex-end; gap: 10px;">
+            <button type="button" class="btn btn-secondary" id="btn-cancel-rv-modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="btn-save-rv-submit" style="background: #dc2626; border-color: #dc2626; font-weight: 800;">
+              <i class="fa-solid fa-floppy-disk"></i> Save Rescue Vehicle
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Authorized Confirmation Modal for Assigning a Rescue Vehicle -->
+    <div id="modal-assign-rescue-vehicle" class="modal-overlay hidden" style="z-index: 99996;">
+      <div class="modal-content" style="max-width: 520px; width: 95%; background: #ffffff; color: #0f172a; border-radius: 16px; border: 1px solid var(--border-color); box-shadow: 0 20px 50px rgba(0,0,0,0.35); overflow: hidden;">
+        <div class="modal-header" style="padding: 18px 22px; background: linear-gradient(135deg, #1e3a8a, #2563eb); color: white; display: flex; justify-content: space-between; align-items: center;">
+          <h3 style="margin: 0; font-size: 17px; font-weight: 800; color: white; display: flex; align-items: center; gap: 8px;">
+            <i class="fa-solid fa-shield-check"></i> Confirm Rescue Vehicle Assignment
+          </h3>
+          <button type="button" id="btn-close-assign-rv-modal" style="background: none; border: none; color: white; font-size: 20px; cursor: pointer;">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <form id="assign-rescue-vehicle-form" style="padding: 20px 22px;">
+          <input type="hidden" id="assign-rv-vehicle-id" />
+          <div id="assign-rv-vehicle-summary" style="padding: 12px 14px; border-radius: 10px; background: #eff6ff; border: 1px solid #bfdbfe; margin-bottom: 14px; font-size: 13px; color: #1e3a8a;">
+          </div>
+
+          <div class="form-group" style="margin-bottom: 14px;">
+            <label style="font-size: 12px; font-weight: 800; color: #334155;">SELECT ACTIVE INCIDENT TO COORDINATE (OPTIONAL)</label>
+            <select id="assign-rv-incident-select" class="select-dropdown">
+              <option value="">-- General Emergency Deployment / Standby --</option>
+            </select>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 14px;">
+            <label style="font-size: 12px; font-weight: 800; color: #334155;">DEPLOYMENT REMARKS / INSTRUCTIONS</label>
+            <textarea id="assign-rv-remarks" rows="2" class="input-text" placeholder="e.g., Coordinated with Barangay Buneg for flood evacuation support..."></textarea>
+          </div>
+
+          <label style="display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 10px; background: #fef2f2; border: 1px solid #fecaca; margin-bottom: 16px; cursor: pointer;">
+            <input type="checkbox" id="assign-rv-confirm-checkbox" required style="margin-top: 3px; width: 16px; height: 16px; accent-color: #dc2626;" />
+            <span style="font-size: 12px; font-weight: 700; color: #991b1b; line-height: 1.4;">
+              I confirm that I am authorized to coordinate and assign this rescue vehicle to emergency duty, and that its status will be updated to <strong>On Duty</strong>.
+            </span>
+          </label>
+
+          <div class="modal-actions" style="display: flex; justify-content: flex-end; gap: 10px;">
+            <button type="button" class="btn btn-secondary" id="btn-cancel-assign-rv-modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="btn-confirm-assign-rv-submit" style="background: #2563eb; border-color: #2563eb; font-weight: 800;">
+              <i class="fa-solid fa-truck-fast"></i> Confirm &amp; Assign Vehicle
             </button>
           </div>
         </form>

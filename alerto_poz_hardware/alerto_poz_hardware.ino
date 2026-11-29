@@ -2,114 +2,164 @@
 #include <HTTPClient.h>
 
 // ==========================================
-// ALERTO-POZ HARDWARE CONFIGURATION
-// (ESP32 38-Pin + LA38-11M Momentary Push Button)
+// ALERTO-POZ BARANGAY EMERGENCY PUSH BUTTON FIRMWARE
+// Hardware: ESP32 38-Pin + LA38-11M Momentary Push Button (Physical Button ONLY)
 // ==========================================
 // WIRING GUIDE (LA38-11M Green "NO" Block -> ESP32 38-Pin):
 // - Terminal 3 (NO - Green side) -> ESP32 GND
 // - Terminal 4 (NO - Green side) -> ESP32 GPIO 16 (labeled 16 / G16 / RX2)
 // ==========================================
 
-// 1. PALITAN ITO NG WIFI NAME AT PASSWORD NIYO:
+// 1. WIFI CREDENTIALS:
 const char* ssid = "alerto";
 const char* password = "12345678";
 
-// 2. BARANGAY NA NAKA-ASSIGN SA BUTTON NA ITO:
-const char* barangayName = "Buneg";
+// 2. AUTHENTICATED DEVICE CREDENTIALS & ASSIGNED BARANGAY:
+const char* deviceId = "ALERTO-BRGY-BUNEG-01";
+const char* secretToken = "brgy_buneg_secret_key_123";
+const char* assignedBarangay = "Buneg";
 
-// 3. PALITAN ITO NG URL NG NODE.JS BACKEND MO:
-// Halimbawa: "https://alerto-poz.onrender.com/api/hardware/trigger"
-const String serverName = "https://alerto-poz.onrender.com/api/hardware/trigger";
+// 3. BACKEND API ENDPOINTS:
+const String baseServerUrl = "https://alerto-poz.onrender.com";
+const String triggerUrl = baseServerUrl + "/api/hardware/trigger";
+const String heartbeatUrl = baseServerUrl + "/api/hardware/heartbeat";
 
 // ==========================================
+// STRICT SINGLE-PRESS LATCH & DEBOUNCE STATE MACHINE
+// ==========================================
+const int buttonPin = 16; // GPIO 16 (INPUT_PULLUP: HIGH = Released, LOW = Pressed)
 
-const int buttonPin = 16; // GPIO 16 (nakatatak na 16, G16, o RX2 sa ESP32 38-Pin)
-int buttonState = HIGH;      // current state of the button
-int lastButtonState = HIGH;  // previous state of the button
+bool isButtonLatched = false;          // True while button is held down; prevents repeat triggers
+int lastRawReading = HIGH;             // Last raw GPIO reading
+int stableState = HIGH;                // Debounced stable GPIO state
+unsigned long lastDebounceTime = 0;    // Timestamp of last raw pin change
+const unsigned long debounceDelay = 50; // 50ms debounce filter
 
-// Debounce variables to prevent accidental double-clicks
-unsigned long lastDebounceTime = 0;  
-unsigned long debounceDelay = 50;
+unsigned long pressSequence = 0;       // Monotonic press counter per boot
+unsigned long lastHeartbeatTime = 0;
+const unsigned long heartbeatInterval = 30000; // 30s heartbeat for Online/Offline status
+
+void sendHeartbeat();
+void sendButtonEventToBackend();
 
 void setup() {
   Serial.begin(115200);
-  
-  // Gamitin ang internal PULLUP resistor ng ESP32 para sa GPIO 16 (hindi na kailangan ng resistor)
   pinMode(buttonPin, INPUT_PULLUP);
 
-  // Connect to Wi-Fi
+  // Read initial pin state so booting while held does not false-trigger
+  stableState = digitalRead(buttonPin);
+  lastRawReading = stableState;
+  if (stableState == LOW) {
+    isButtonLatched = true;
+  }
+
   WiFi.begin(ssid, password);
-  Serial.println("ALERTO-POZ Barangay Hardware System Booting...");
+  Serial.println("==========================================");
+  Serial.println("ALERTO-POZ Barangay Push Button Booting...");
+  Serial.print("Device ID: ");
+  Serial.println(deviceId);
   Serial.print("Assigned Barangay: ");
-  Serial.println(barangayName);
+  Serial.println(assignedBarangay);
   Serial.print("Connecting to WiFi: ");
   Serial.println(ssid);
-  
-  while(WiFi.status() != WL_CONNECTED) { 
+
+  while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
   }
-  
-  Serial.println("\n✅ Connected to WiFi!");
-  Serial.print("IP Address: ");
+
+  Serial.println("\nConnected to WiFi!");
+  Serial.print("ESP32 IP Address: ");
   Serial.println(WiFi.localIP());
-  Serial.println("Ready to trigger alerts.");
+
+  // Register initial connection heartbeat
+  sendHeartbeat();
+  lastHeartbeatTime = millis();
+  Serial.println("Ready. Waiting for physical button press on GPIO 16...");
 }
 
 void loop() {
-  int reading = digitalRead(buttonPin);
+  int currentReading = digitalRead(buttonPin);
 
-  // Kapag naramdaman na napindot (LOW) at hindi ito yung nakaraang state
-  if (reading == LOW && lastButtonState == HIGH) {
-    delay(50); // Mabilis na anti-bounce
-    
-    // I-check ulit kung nakadiin pa rin pagkatapos ng 50ms
-    if (digitalRead(buttonPin) == LOW) {
-      Serial.println("\n🚨🚨🚨 BUTTON PRESSED! 🚨🚨🚨");
-      Serial.println("Sending Emergency Alert to ALERTO-POZ Server...");
-      
-      // I-send sa backend
-      sendAlertToBackend();
-      
-      // 5 Seconds cooldown para hindi mag-spam ng alert kahit nakadiin
-      delay(5000); 
-      Serial.println("\nSystem Ready.");
+  // Reset debounce timer if raw reading changed
+  if (currentReading != lastRawReading) {
+    lastDebounceTime = millis();
+  }
+
+  // State has been stable for > debounceDelay (50ms)
+  if ((millis() - lastDebounceTime) >= debounceDelay) {
+    if (currentReading != stableState) {
+      stableState = currentReading;
+
+      // FALLING EDGE (HIGH -> LOW): Button newly pressed
+      if (stableState == LOW && !isButtonLatched) {
+        isButtonLatched = true; // Lock latch until button is physically released
+        pressSequence++;
+        Serial.println("\n[BUTTON EVENT] Physical Push Button Pressed (1 event triggered)");
+        sendButtonEventToBackend();
+      }
+      // RISING EDGE (LOW -> HIGH): Button physically released
+      else if (stableState == HIGH && isButtonLatched) {
+        isButtonLatched = false; // Re-arm button for next press
+        Serial.println("[BUTTON RELEASED] Button released and re-armed for next press.");
+      }
     }
   }
 
-  lastButtonState = reading;
+  lastRawReading = currentReading;
+
+  // Periodic heartbeat every 30 seconds to report Online status to Barangay Dashboard
+  if (millis() - lastHeartbeatTime >= heartbeatInterval) {
+    lastHeartbeatTime = millis();
+    sendHeartbeat();
+  }
 }
 
-void sendAlertToBackend() {
-  if (WiFi.status() == WL_CONNECTED) {
-    HTTPClient http;
-    
-    // Simulan ang HTTP connection
-    http.begin(serverName);
-    http.addHeader("Content-Type", "application/json");
-
-    // Payload (Kung ano ang ipapadala natin sa server)
-    String httpRequestData = String("{\"device_id\":\"ALERTO-DEMO-01\",\"secret_token\":\"demo_secret_key_123\",\"barangay\":\"") + barangayName + "\",\"type\":\"Barangay Hardware Button\"}";           
-
-    // I-send ang POST request
-    int httpResponseCode = http.POST(httpRequestData);
-
-    if (httpResponseCode > 0) {
-      Serial.print("✅ Server Received Alert! HTTP Response code: ");
-      Serial.println(httpResponseCode);
-      
-      String payload = http.getString();
-      Serial.println("Server Reply: " + payload);
-    } else {
-      Serial.print("❌ Failed to reach server. Error code: ");
-      Serial.println(httpResponseCode);
-      Serial.println("Check if your backend is running and the IP is correct.");
-    }
-    
-    // Tapusin ang connection
-    http.end();
-  } else {
-    Serial.println("❌ WiFi Disconnected. Cannot send alert.");
+void sendButtonEventToBackend() {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("[ERROR] WiFi Disconnected. Cannot send button event.");
+    return;
   }
+
+  HTTPClient http;
+  http.begin(triggerUrl);
+  http.addHeader("Content-Type", "application/json");
+
+  String eventNonce = String(deviceId) + "-" + String(millis()) + "-" + String(pressSequence);
+  String payload = String("{") +
+    "\"device_id\":\"" + deviceId + "\"," +
+    "\"secret_token\":\"" + secretToken + "\"," +
+    "\"barangay\":\"" + assignedBarangay + "\"," +
+    "\"event_nonce\":\"" + eventNonce + "\"," +
+    "\"press_sequence\":" + String(pressSequence) +
+  "}";
+
+  int httpResponseCode = http.POST(payload);
+  if (httpResponseCode > 0) {
+    Serial.print("[OK] Button Event delivered to backend. HTTP ");
+    Serial.println(httpResponseCode);
+    Serial.println("Response: " + http.getString());
+  } else {
+    Serial.print("[ERROR] HTTP POST failed: ");
+    Serial.println(httpResponseCode);
+  }
+  http.end();
+}
+
+void sendHeartbeat() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  HTTPClient http;
+  http.begin(heartbeatUrl);
+  http.addHeader("Content-Type", "application/json");
+
+  String payload = String("{") +
+    "\"device_id\":\"" + deviceId + "\"," +
+    "\"secret_token\":\"" + secretToken + "\"," +
+    "\"barangay\":\"" + assignedBarangay + "\"" +
+  "}";
+
+  http.POST(payload);
+  http.end();
 }
 

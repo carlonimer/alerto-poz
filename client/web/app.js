@@ -1743,6 +1743,10 @@ class CitizenMobileClient {
             console.log("WebSocket connected successfully");
             this.syncOfflineQueue();
             this.fetchWeatherStatus();
+            const userBrgy = (this.activeUser && (this.activeUser.barangay || this.activeUser.address)) || this.currentDetectedBarangay;
+            if (userBrgy) {
+                this.socket.emit('register-citizen-barangay', { barangay: userBrgy });
+            }
         });
 
         this.socket.on('weather-status-updated', (data) => {
@@ -1755,14 +1759,14 @@ class CitizenMobileClient {
                 this.updateRespondersOnMap();
             }
             if (db && Array.isArray(db.flood_zones)) {
-                this.flood_zones = db.flood_zones.filter(z => (z.status || 'active') === 'active');
+                this.flood_zones = db.flood_zones.filter(z => !['deleted', 'subsided', 'rejected'].includes(String(z.status || 'active').toLowerCase()));
                 this.updateFloodZonesOnMap();
             }
         });
 
         this.socket.on('flood-zone-updated', (data) => {
             if (data && Array.isArray(data.flood_zones)) {
-                this.flood_zones = data.flood_zones.filter(z => (z.status || 'active') === 'active');
+                this.flood_zones = data.flood_zones.filter(z => !['deleted', 'subsided', 'rejected'].includes(String(z.status || 'active').toLowerCase()));
             } else if (data && data.floodZone) {
                 if (!this.flood_zones) this.flood_zones = [];
                 const idx = this.flood_zones.findIndex(z => z.id === data.floodZone.id);
@@ -1779,6 +1783,23 @@ class CitizenMobileClient {
                 if (idx !== -1) this.flood_zones[idx] = data.floodZone;
                 else this.flood_zones.unshift(data.floodZone);
                 this.updateFloodZonesOnMap(data.floodZone.id);
+            }
+        });
+
+        this.socket.on('barangay-community-notification', (notif) => {
+            if (!notif || !notif.barangay) return;
+            const targetBrgy = String(notif.barangay || '').trim().toLowerCase();
+            const userAddr = (this.activeUser && (this.activeUser.barangay || this.activeUser.address)) ? String(this.activeUser.barangay || this.activeUser.address).toLowerCase() : '';
+            const detectedBrgy = this.currentDetectedBarangay ? String(this.currentDetectedBarangay).toLowerCase() : '';
+            // Deliver community notification only if the citizen belongs to or is located in the target barangay
+            if ((userAddr && userAddr.includes(targetBrgy)) || (detectedBrgy && detectedBrgy === targetBrgy)) {
+                this.receiveBroadcastAlert({
+                    id: notif.id,
+                    title: notif.title || `Barangay ${notif.barangay} Community Alert`,
+                    category: notif.severity || 'warning',
+                    message: notif.message,
+                    timestamp: notif.created_at || Date.now()
+                });
             }
         });
 
@@ -3036,7 +3057,9 @@ class CitizenMobileClient {
             if (sev === 'critical') {
                 color = '#dc2626'; fillColor = '#ef4444'; sevLabel = 'Critical (Chest–Roof Deep)';
             } else if (sev === 'moderate') {
-                color = '#ca8a04'; fillColor = '#eab308'; sevLabel = 'Moderate (Ankle–Knee Deep)';
+                color = '#ca8a04'; fillColor = '#eab308'; sevLabel = 'Moderate (Knee Deep)';
+            } else if (sev === 'low') {
+                color = '#16a34a'; fillColor = '#22c55e'; sevLabel = 'Low (Ankle Deep / Passable)';
             }
 
             let shapeLayer = null;

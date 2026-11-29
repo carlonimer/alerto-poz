@@ -382,6 +382,10 @@ body {
     background-color: var(--bg-primary) !important;
 }
 
+.leaflet-control-attribution {
+    display: none !important;
+}
+
 /* Sidebars selection panel */
 .details-sidebar {
     display: flex;
