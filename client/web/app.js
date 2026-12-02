@@ -1743,10 +1743,7 @@ class CitizenMobileClient {
             console.log("WebSocket connected successfully");
             this.syncOfflineQueue();
             this.fetchWeatherStatus();
-            const userBrgy = (this.activeUser && (this.activeUser.barangay || this.activeUser.address)) || this.currentDetectedBarangay;
-            if (userBrgy) {
-                this.socket.emit('register-citizen-barangay', { barangay: userBrgy });
-            }
+            this.registerCitizenBarangayRoom();
         });
 
         this.socket.on('weather-status-updated', (data) => {
@@ -1759,14 +1756,14 @@ class CitizenMobileClient {
                 this.updateRespondersOnMap();
             }
             if (db && Array.isArray(db.flood_zones)) {
-                this.flood_zones = db.flood_zones.filter(z => !['deleted', 'subsided', 'rejected'].includes(String(z.status || 'active').toLowerCase()));
+                this.flood_zones = db.flood_zones.filter(z => !['deleted', 'subsided', 'rejected', 'resolved'].includes(String(z.status || 'active').toLowerCase()));
                 this.updateFloodZonesOnMap();
             }
         });
 
         this.socket.on('flood-zone-updated', (data) => {
             if (data && Array.isArray(data.flood_zones)) {
-                this.flood_zones = data.flood_zones.filter(z => !['deleted', 'subsided', 'rejected'].includes(String(z.status || 'active').toLowerCase()));
+                this.flood_zones = data.flood_zones.filter(z => !['deleted', 'subsided', 'rejected', 'resolved'].includes(String(z.status || 'active').toLowerCase()));
             } else if (data && data.floodZone) {
                 if (!this.flood_zones) this.flood_zones = [];
                 const idx = this.flood_zones.findIndex(z => z.id === data.floodZone.id);
@@ -1777,30 +1774,34 @@ class CitizenMobileClient {
         });
 
         this.socket.on('barangay-flood-alert', (data) => {
-            if (data && data.floodZone) {
+            if (!data) return;
+            const zone = data.floodZone || null;
+            if (zone) {
                 if (!this.flood_zones) this.flood_zones = [];
-                const idx = this.flood_zones.findIndex(z => z.id === data.floodZone.id);
-                if (idx !== -1) this.flood_zones[idx] = data.floodZone;
-                else this.flood_zones.unshift(data.floodZone);
-                this.updateFloodZonesOnMap(data.floodZone.id);
+                const idx = this.flood_zones.findIndex(z => z.id === zone.id);
+                if (idx !== -1) this.flood_zones[idx] = zone;
+                else this.flood_zones.unshift(zone);
+                const matchesUser = this.isTargetBarangayMatch(zone.barangay || data.barangay);
+                this.updateFloodZonesOnMap(matchesUser ? zone.id : null);
+            }
+            if (data.notification) {
+                this.handleIncomingBarangayNotification(data.notification, zone);
+            } else if (zone) {
+                this.handleIncomingBarangayNotification({
+                    id: `BN-FLOOD-${zone.id}`,
+                    barangay: zone.barangay,
+                    title: `🌊 FLOOD ALERT: Barangay ${zone.barangay}`,
+                    message: `May baha sa ${zone.location_label || 'Barangay ' + zone.barangay}. ${zone.description || 'Tingnan ang mapa para sa eksaktong lokasyon.'}`,
+                    severity: zone.severity || 'high',
+                    created_at: zone.created_at || Date.now()
+                }, zone);
             }
         });
 
         this.socket.on('barangay-community-notification', (notif) => {
             if (!notif || !notif.barangay) return;
-            const targetBrgy = String(notif.barangay || '').trim().toLowerCase();
-            const userAddr = (this.activeUser && (this.activeUser.barangay || this.activeUser.address)) ? String(this.activeUser.barangay || this.activeUser.address).toLowerCase() : '';
-            const detectedBrgy = this.currentDetectedBarangay ? String(this.currentDetectedBarangay).toLowerCase() : '';
-            // Deliver community notification only if the citizen belongs to or is located in the target barangay
-            if ((userAddr && userAddr.includes(targetBrgy)) || (detectedBrgy && detectedBrgy === targetBrgy)) {
-                this.receiveBroadcastAlert({
-                    id: notif.id,
-                    title: notif.title || `Barangay ${notif.barangay} Community Alert`,
-                    category: notif.severity || 'warning',
-                    message: notif.message,
-                    timestamp: notif.created_at || Date.now()
-                });
-            }
+            const linkedZone = (this.flood_zones || []).find(z => z.id === notif.flood_zone_id) || null;
+            this.handleIncomingBarangayNotification(notif, linkedZone);
         });
 
         this.socket.on('responder-updated', (responder) => {
@@ -2909,6 +2910,8 @@ class CitizenMobileClient {
 
             if (result && result.success) {
                 this._resolvedBarangay = result.barangay;
+                this.currentDetectedBarangay = result.barangay;
+                this.registerCitizenBarangayRoom();
                 const addressStr = result.formattedAddress || `${result.barangay || ''}, ${result.municipality || 'Pozorrubio'}, ${result.province || 'Pangasinan'}`;
                 this.addressSearchInput.value = addressStr;
                 const chatGeofenceAddress = document.getElementById('chat-geofence-address');
@@ -3026,6 +3029,95 @@ class CitizenMobileClient {
         this.updateRespondersOnMap();
         this.updateFloodZonesOnMap();
         this.fetchInitialFloodZones();
+        this.registerCitizenBarangayRoom();
+    }
+
+    normalizeBrgyStr(val) {
+        return String(val || '').trim().replace(/^(barangay|brgy\.?)\s+/i, '').trim().toLowerCase();
+    }
+
+    registerCitizenBarangayRoom() {
+        if (!this.socket || !this.socket.connected) return;
+        const candidates = [];
+        if (this.activeUser && this.activeUser.barangay) candidates.push(this.activeUser.barangay);
+        if (this.activeUser && this.activeUser.address) candidates.push(this.activeUser.address);
+        if (this._resolvedBarangay) candidates.push(this._resolvedBarangay);
+        candidates.forEach(c => {
+            const norm = this.normalizeBrgyStr(c);
+            if (norm) {
+                this.socket.emit('register-citizen-barangay', { barangay: norm });
+            }
+        });
+    }
+
+    isTargetBarangayMatch(targetBarangay) {
+        const targetBrgy = this.normalizeBrgyStr(targetBarangay);
+        if (!targetBrgy) return false;
+        const userBrgy = this.activeUser && this.activeUser.barangay ? this.normalizeBrgyStr(this.activeUser.barangay) : '';
+        const userAddr = this.activeUser && this.activeUser.address ? String(this.activeUser.address).toLowerCase() : '';
+        const detectedBrgy = this.normalizeBrgyStr(this._resolvedBarangay || this.currentDetectedBarangay);
+        if (userBrgy && (userBrgy === targetBrgy || userBrgy.includes(targetBrgy))) return true;
+        if (userAddr && userAddr.includes(targetBrgy)) return true;
+        if (detectedBrgy && detectedBrgy === targetBrgy) return true;
+        return false;
+    }
+
+    handleIncomingBarangayNotification(notif, linkedZone = null) {
+        if (!notif || !notif.barangay) return;
+        if (!this.isTargetBarangayMatch(notif.barangay)) return;
+        if (!this.seenBarangayNotifIds) this.seenBarangayNotifIds = new Set();
+        const key = String(notif.id || `${notif.barangay}-${notif.created_at || ''}`);
+        if (this.seenBarangayNotifIds.has(key)) return;
+        this.seenBarangayNotifIds.add(key);
+
+        this.receiveBroadcastAlert({
+            id: notif.id,
+            title: notif.title || `🌊 FLOOD ALERT: Barangay ${notif.barangay}`,
+            category: notif.severity || 'warning',
+            message: notif.message,
+            timestamp: notif.created_at || Date.now()
+        });
+
+        if (linkedZone && linkedZone.id) {
+            this.updateFloodZonesOnMap(linkedZone.id);
+        }
+    }
+
+    renderCitizenActiveFloodsBadge() {
+        const existing = document.getElementById('citizen-active-floods-pill');
+        const zones = (this.flood_zones || []).filter(z =>
+            z && !['deleted', 'subsided', 'rejected', 'resolved'].includes(String(z.status || 'active').toLowerCase())
+        );
+
+        if (zones.length === 0) {
+            if (existing) existing.remove();
+            return;
+        }
+
+        const mapContainer = document.getElementById('home-map');
+        if (!mapContainer || !mapContainer.parentElement) return;
+
+        let pill = existing;
+        if (!pill) {
+            pill = document.createElement('button');
+            pill.id = 'citizen-active-floods-pill';
+            pill.type = 'button';
+            pill.style.cssText = 'position:absolute; bottom:116px; left:14px; z-index:950; display:flex; align-items:center; gap:7px; padding:9px 14px; border-radius:999px; border:2px solid #ffffff; background:linear-gradient(135deg,#dc2626,#ea580c); color:#ffffff; font-size:12px; font-weight:800; box-shadow:0 4px 14px rgba(220,38,38,0.45); cursor:pointer;';
+            pill.addEventListener('click', () => {
+                const active = (this.flood_zones || []).filter(z =>
+                    z && !['deleted', 'subsided', 'rejected', 'resolved'].includes(String(z.status || 'active').toLowerCase())
+                );
+                if (active.length === 0) return;
+                this._citizenFloodFocusIdx = ((this._citizenFloodFocusIdx || 0) % active.length);
+                const target = active[this._citizenFloodFocusIdx];
+                this._citizenFloodFocusIdx = (this._citizenFloodFocusIdx + 1) % active.length;
+                this.updateFloodZonesOnMap(target.id);
+            });
+            mapContainer.parentElement.appendChild(pill);
+        }
+
+        const brgys = [...new Set(zones.map(z => z.barangay).filter(Boolean))];
+        pill.innerHTML = `<i class="fa-solid fa-house-flood-water"></i><span>Baha sa ${brgys.join(', ')} (${zones.length}) &bull; Tingnan</span>`;
     }
 
     async fetchInitialFloodZones() {
@@ -3121,6 +3213,7 @@ class CitizenMobileClient {
                 }
             }
         });
+        this.renderCitizenActiveFloodsBadge();
     }
 
     transitionAppState(state) {

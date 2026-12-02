@@ -160,6 +160,11 @@
             <div class="map-panel">
               <div id="command-map" class="leaflet-map-desktop"></div>
 
+              <!-- Live Flooded Barangays Floating Bar (Shown automatically when active floods exist) -->
+              <div id="map-active-floods-overlay" class="hidden" style="position: absolute; top: 12px; left: 56px; right: 64px; z-index: 900; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; pointer-events: none;">
+                <div id="map-active-floods-pills" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; pointer-events: auto;"></div>
+              </div>
+
               <!-- Map Controls -->
               <div class="map-controls">
                 <!-- Map Settings Control -->
@@ -1285,11 +1290,25 @@
             <div>
               <h2 style="margin: 0; color: var(--text-primary); display: flex; align-items: center; gap: 10px;">
                 <i class="fa-solid fa-building-shield" style="color: #ef4444;"></i>
-                <span>MDRRMO Barangay Flood Reports &amp; Assistance Requests</span>
+                <span>MDRRMO Flooded Barangays &amp; Assistance Requests</span>
               </h2>
               <p style="margin: 4px 0 0 0; font-size: 13px; color: var(--text-secondary);">
-                Verify or reject submitted barangay reports, update status, manually assign responders, and send targeted community notifications to affected barangays.
+                Monitor all barangays with active flooding in real time (barangay flood alerts immediately notify kabarangay), coordinate responders, and manage barangay assistance requests.
               </p>
+            </div>
+          </div>
+
+          <!-- MDRRMO Live Overview: All Barangays Currently Experiencing Flooding -->
+          <div id="mdrrmo-flooded-barangays-overview" style="background: linear-gradient(135deg, #eff6ff 0%, #f0f9ff 100%); border: 1.5px solid #93c5fd; border-radius: 12px; padding: 14px 18px; margin-bottom: 18px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+              <h3 style="margin: 0; font-size: 14px; font-weight: 800; color: #0c4a6e; display: flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-water" style="color: #0284c7;"></i>
+                <span>Active Flooded Barangays Across Pozorrubio</span>
+              </h3>
+              <span id="mdrrmo-flooded-barangays-count" style="font-size: 12px; font-weight: 800; padding: 3px 10px; border-radius: 999px; background: #0284c7; color: white;">0 Barangays Flooded</span>
+            </div>
+            <div id="mdrrmo-flooded-barangays-chips" style="display: flex; flex-wrap: wrap; gap: 8px;">
+              <span style="font-size: 12px; color: #475569;">No active barangay flood alerts reported.</span>
             </div>
           </div>
 
@@ -1297,7 +1316,7 @@
           <div style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px; margin-bottom: 20px;">
             <h3 style="margin: 0 0 12px 0; font-size: 15px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
               <i class="fa-solid fa-house-flood-water" style="color: #0284c7;"></i>
-              <span>1. Barangay Flood Reports (Polygon &amp; Severity)</span>
+              <span>1. Active Barangay Flood Alerts (Live Across All Barangays)</span>
             </h3>
             <div class="data-table-wrapper">
               <table class="data-table" style="font-size: 12px;">
@@ -1415,7 +1434,7 @@
                       A. MAY BAHA DITO / FLOODED
                     </div>
                     <div style="font-size: 13px; color: #0369a1; line-height: 1.45;">
-                      Buksan ang interactive map at polygon drawing tool upang markahan ang aktwal na binabahang lugar, piliin ang flood severity (Low, Moderate, High, Critical), at mag-submit ng Flood Report.
+                      Buksan ang interactive map at polygon drawing tool upang markahan ang aktwal na binabahang lugar, piliin ang flood severity, at <strong>direktang i-notify agad ang iyong mga kabarangay</strong> at ipakita ang baha sa mapa ng Citizen at MDRRMO.
                     </div>
                   </div>
                 </button>
@@ -1513,8 +1532,13 @@
                     <textarea id="brgy-flood-geojson-preview" class="input-text font-mono" rows="2" readonly style="font-size: 10px; background: #f1f5f9; color: #334155;" placeholder="Draw a polygon on the map to generate GeoJSON coordinates..."></textarea>
                   </div>
 
+                  <div style="background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 8px 10px; font-size: 11px; color: #0369a1; line-height: 1.4;">
+                    <i class="fa-solid fa-bell" style="margin-right: 4px;"></i>
+                    <strong>Instant Kabarangay Alert:</strong> Pagka-submit, automatic nang mano-notify ang mga residente ng iyong barangay, makikita agad ang binabahang lugar sa mapa ng citizen, at live itong makikita ng MDRRMO.
+                  </div>
+
                   <button type="submit" id="btn-submit-flood-report" class="btn btn-primary" style="width: 100%; padding: 12px; font-size: 14px; font-weight: 800; background: #0284c7;">
-                    <i class="fa-solid fa-paper-plane"></i> Submit Flood Report
+                    <i class="fa-solid fa-bullhorn"></i> Submit Flood Report &amp; Notify Kabarangay
                   </button>
                 </form>
               </div>

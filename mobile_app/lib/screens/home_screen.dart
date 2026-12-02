@@ -35,6 +35,9 @@ class _HomeScreenState extends State<HomeScreen>
   List<dynamic> _incidents = [];
   List<dynamic> _responders = [];
   List<dynamic> _broadcasts = [];
+  List<dynamic> _floodZones = [];
+  final Set<String> _seenBarangayNotifIds = {};
+  int _floodFocusIdx = 0;
   LatLng? _myLocation;
   String _currentAddress = 'Locating...';
   String? _resolvedBarangay;
@@ -93,6 +96,9 @@ class _HomeScreenState extends State<HomeScreen>
     SocketService.off('broadcast-alert');
     SocketService.off('incident-ack');
     SocketService.off('weather-status-updated');
+    SocketService.off('flood-zone-updated');
+    SocketService.off('barangay-flood-alert');
+    SocketService.off('barangay-community-notification');
     _pulseController.dispose();
     _sosTimer?.cancel();
     super.dispose();
@@ -116,6 +122,7 @@ class _HomeScreenState extends State<HomeScreen>
           _selectedMapType = user.mapSettings!['map_type'];
         }
       });
+      _registerCitizenBarangayRoom();
       if (!user.isIdApproved) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
@@ -304,6 +311,89 @@ class _HomeScreenState extends State<HomeScreen>
     await prefs.setBool('is_weather_minimized', newMin);
   }
 
+  String _normalizeBrgy(String? raw) {
+    if (raw == null) return '';
+    return raw
+        .trim()
+        .replaceFirst(RegExp(r'^(barangay|brgy\.?)\s+', caseSensitive: false), '')
+        .trim()
+        .toLowerCase();
+  }
+
+  void _registerCitizenBarangayRoom() {
+    final candidates = <String>[];
+    final addr = _user?.address ?? '';
+    if (addr.trim().isNotEmpty) {
+      candidates.add(addr);
+    }
+    if (_resolvedBarangay != null && _resolvedBarangay!.trim().isNotEmpty) {
+      candidates.add(_resolvedBarangay!);
+    }
+    for (final c in candidates) {
+      final norm = _normalizeBrgy(c);
+      if (norm.isNotEmpty) {
+        SocketService.registerCitizenBarangay(norm);
+      }
+    }
+  }
+
+  bool _isTargetBarangayMatch(String? targetBarangay) {
+    final target = _normalizeBrgy(targetBarangay);
+    if (target.isEmpty) return false;
+    final userAddr = (_user?.address ?? '').toLowerCase();
+    final detected = _normalizeBrgy(_resolvedBarangay);
+    if (userAddr.isNotEmpty && userAddr.contains(target)) {
+      return true;
+    }
+    if (detected.isNotEmpty && detected == target) {
+      return true;
+    }
+    return false;
+  }
+
+  void _handleIncomingBarangayNotification(
+    Map<String, dynamic> notif, {
+    Map<String, dynamic>? floodZone,
+  }) {
+    final brgy = notif['barangay']?.toString();
+    if (!_isTargetBarangayMatch(brgy)) return;
+    final key = (notif['id'] ?? '${brgy}_${notif['created_at'] ?? ''}').toString();
+    if (_seenBarangayNotifIds.contains(key)) return;
+    _seenBarangayNotifIds.add(key);
+
+    final bannerData = <String, dynamic>{
+      'id': notif['id'],
+      'title': notif['title']?.toString() ?? '🌊 FLOOD ALERT: Barangay ${brgy ?? ''}',
+      'message': notif['message']?.toString() ?? 'May baha sa inyong barangay. Tingnan ang mapa.',
+      'severity': notif['severity']?.toString() ?? 'high',
+      'barangay': brgy,
+      'center_lat': floodZone?['center_lat'] ?? notif['center_lat'],
+      'center_lng': floodZone?['center_lng'] ?? notif['center_lng'],
+      'flood_zone': floodZone,
+    };
+
+    if (!mounted) return;
+    setState(() {
+      _latestBroadcast = bannerData;
+      _broadcasts.insert(0, bannerData);
+      _showBroadcastBanner = true;
+    });
+
+    final lat = double.tryParse(bannerData['center_lat']?.toString() ?? '');
+    final lng = double.tryParse(bannerData['center_lng']?.toString() ?? '');
+    if (lat != null && lng != null) {
+      _animatedMapMove(LatLng(lat, lng), 16.0);
+    }
+  }
+
+  List<dynamic> _filterActiveFloodZones(List<dynamic> raw) {
+    return raw.where((z) {
+      if (z is! Map) return false;
+      final st = (z['status'] ?? 'active').toString().toLowerCase();
+      return !['deleted', 'subsided', 'rejected', 'resolved'].contains(st);
+    }).toList();
+  }
+
   void _initSocket() {
     SocketService.init();
     SocketService.onBroadcastAdvisory((data) {
@@ -316,6 +406,73 @@ class _HomeScreenState extends State<HomeScreen>
       Future.delayed(const Duration(seconds: 8), () {
         if (mounted) setState(() => _showBroadcastBanner = false);
       });
+    });
+    SocketService.onInitState((db) {
+      if (!mounted) return;
+      if (db is Map && db['flood_zones'] is List) {
+        setState(() {
+          _floodZones = _filterActiveFloodZones(List<dynamic>.from(db['flood_zones']));
+        });
+      }
+      _registerCitizenBarangayRoom();
+    });
+    SocketService.onFloodZoneUpdated((data) {
+      if (!mounted) return;
+      if (data is Map && data['flood_zones'] is List) {
+        setState(() {
+          _floodZones = _filterActiveFloodZones(List<dynamic>.from(data['flood_zones']));
+        });
+      } else if (data is Map && data['floodZone'] is Map) {
+        final zone = Map<String, dynamic>.from(data['floodZone']);
+        setState(() {
+          _floodZones.removeWhere((z) => z is Map && z['id'] == zone['id']);
+          final st = (zone['status'] ?? 'active').toString().toLowerCase();
+          if (!['deleted', 'subsided', 'rejected', 'resolved'].contains(st)) {
+            _floodZones.insert(0, zone);
+          }
+        });
+      }
+    });
+    SocketService.onBarangayFloodAlert((data) {
+      if (!mounted || data is! Map) return;
+      Map<String, dynamic>? zone;
+      if (data['floodZone'] is Map) {
+        zone = Map<String, dynamic>.from(data['floodZone']);
+        setState(() {
+          _floodZones.removeWhere((z) => z is Map && z['id'] == zone!['id']);
+          _floodZones.insert(0, zone);
+        });
+      }
+      if (data['notification'] is Map) {
+        _handleIncomingBarangayNotification(
+          Map<String, dynamic>.from(data['notification']),
+          floodZone: zone,
+        );
+      } else if (zone != null) {
+        _handleIncomingBarangayNotification({
+          'id': 'BN-FLOOD-${zone['id']}',
+          'barangay': zone['barangay'],
+          'title': '🌊 FLOOD ALERT: Barangay ${zone['barangay']}',
+          'message': 'May baha sa ${zone['location_label'] ?? 'Barangay ${zone['barangay']}'}. ${zone['description'] ?? ''}',
+          'severity': zone['severity'] ?? 'high',
+          'created_at': zone['created_at'],
+        }, floodZone: zone);
+      }
+    });
+    SocketService.onBarangayCommunityNotification((data) {
+      if (!mounted || data is! Map) return;
+      final notif = Map<String, dynamic>.from(data);
+      Map<String, dynamic>? linkedZone;
+      final fzId = notif['flood_zone_id']?.toString();
+      if (fzId != null && fzId.isNotEmpty) {
+        for (final z in _floodZones) {
+          if (z is Map && z['id']?.toString() == fzId) {
+            linkedZone = Map<String, dynamic>.from(z);
+            break;
+          }
+        }
+      }
+      _handleIncomingBarangayNotification(notif, floodZone: linkedZone);
     });
     SocketService.onIncidentAck((data) {
       if (!mounted) return;
@@ -344,6 +501,7 @@ class _HomeScreenState extends State<HomeScreen>
         setState(() {
           _user = UserModel.fromJson(mapData);
         });
+        _registerCitizenBarangayRoom();
       }
     });
   }
@@ -352,11 +510,13 @@ class _HomeScreenState extends State<HomeScreen>
     final incidents = await ApiService.getIncidents();
     final responders = await ApiService.getResponders();
     final broadcasts = await ApiService.getBroadcasts();
+    final floodZones = await ApiService.getFloodZones();
     if (mounted) {
       setState(() {
         _incidents = incidents;
         _responders = responders;
         _broadcasts = broadcasts;
+        _floodZones = _filterActiveFloodZones(floodZones);
       });
     }
   }
@@ -423,6 +583,7 @@ class _HomeScreenState extends State<HomeScreen>
         _currentAddress = result.formattedAddress;
         _resolvedBarangay = result.barangay;
       });
+      _registerCitizenBarangayRoom();
       debugPrint('[HomeScreen] UI Location updated: $_currentAddress (Barangay: $_resolvedBarangay, Source: ${result.source})');
     } catch (e) {
       debugPrint('[HomeScreen] Location resolution error: $e');
@@ -724,7 +885,203 @@ class _HomeScreenState extends State<HomeScreen>
     }
     */
 
+    // Live active barangay flood zone center markers (tappable for details)
+    for (final rawZone in _floodZones) {
+      if (rawZone is! Map) continue;
+      final zone = Map<String, dynamic>.from(rawZone);
+      double? cLat = double.tryParse(zone['center_lat']?.toString() ?? '');
+      double? cLng = double.tryParse(zone['center_lng']?.toString() ?? '');
+      if ((cLat == null || cLng == null) && zone['coordinates'] is List && (zone['coordinates'] as List).isNotEmpty) {
+        final first = (zone['coordinates'] as List).first;
+        if (first is List && first.length >= 2) {
+          cLat = double.tryParse(first[0].toString());
+          cLng = double.tryParse(first[1].toString());
+        }
+      }
+      if (cLat == null || cLng == null) continue;
+      final sevColor = _getFloodSeverityColor(zone['severity']?.toString());
+      markers.add(
+        Marker(
+          point: LatLng(cLat, cLng),
+          width: 140,
+          height: 40,
+          child: GestureDetector(
+            onTap: () => _showFloodZoneSheet(zone),
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: sevColor,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.white, width: 1.5),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.28),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.water_drop_rounded, color: Colors.white, size: 13),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        'BAHA: ${zone['barangay'] ?? ''}',
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.outfit(
+                          color: Colors.white,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return markers;
+  }
+
+  Color _getFloodSeverityColor(String? severity) {
+    final s = (severity ?? 'high').toLowerCase();
+    if (s == 'critical') return const Color(0xFFDC2626);
+    if (s == 'moderate') return const Color(0xFFCA8A04);
+    if (s == 'low') return const Color(0xFF16A34A);
+    return const Color(0xFFEA580C);
+  }
+
+  String _getFloodSeverityLabel(String? severity) {
+    final s = (severity ?? 'high').toLowerCase();
+    if (s == 'critical') return 'Critical (Chest–Roof Deep)';
+    if (s == 'moderate') return 'Moderate (Knee Deep)';
+    if (s == 'low') return 'Low (Ankle Deep / Passable)';
+    return 'High (Waist Deep)';
+  }
+
+  List<Polygon> _buildLiveFloodPolygons() {
+    final polys = <Polygon>[];
+    for (final rawZone in _floodZones) {
+      if (rawZone is! Map) continue;
+      final coords = rawZone['coordinates'];
+      if (coords is! List || coords.length < 3) continue;
+      final points = <LatLng>[];
+      for (final pt in coords) {
+        if (pt is List && pt.length >= 2) {
+          final lat = double.tryParse(pt[0].toString());
+          final lng = double.tryParse(pt[1].toString());
+          if (lat != null && lng != null) {
+            points.add(LatLng(lat, lng));
+          }
+        }
+      }
+      if (points.length >= 3) {
+        final col = _getFloodSeverityColor(rawZone['severity']?.toString());
+        polys.add(
+          Polygon(
+            points: points,
+            color: col.withValues(alpha: 0.35),
+            borderColor: col,
+            borderStrokeWidth: 3,
+          ),
+        );
+      }
+    }
+    return polys;
+  }
+
+  void _showFloodZoneSheet(Map<String, dynamic> zone) {
+    final sevColor = _getFloodSeverityColor(zone['severity']?.toString());
+    final sevLabel = _getFloodSeverityLabel(zone['severity']?.toString());
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey[300],
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: sevColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(Icons.flood_rounded, color: sevColor, size: 26),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'FLOOD ALERT — Brgy. ${zone['barangay'] ?? ''}',
+                        style: GoogleFonts.outfit(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                          color: sevColor,
+                        ),
+                      ),
+                      Text(
+                        sevLabel,
+                        style: GoogleFonts.outfit(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey[700],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            _infoRow(Icons.location_on_rounded, zone['location_label']?.toString() ?? 'Barangay ${zone['barangay'] ?? ''}'),
+            if (zone['description'] != null && zone['description'].toString().isNotEmpty)
+              _infoRow(Icons.info_outline_rounded, zone['description'].toString()),
+            _infoRow(Icons.verified_user_outlined, 'Reported by: ${zone['created_by'] ?? 'Barangay Official'}'),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: sevColor,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.check_rounded),
+                label: Text('Naiintindihan Ko', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _showIncidentSheet(Map<String, dynamic> incident) {
@@ -1151,7 +1508,8 @@ class _HomeScreenState extends State<HomeScreen>
             ),
             PolygonLayer(
               polygons: [
-                if (_showFloodOverlay)
+                ..._buildLiveFloodPolygons(),
+                if (_showFloodOverlay && _floodZones.isEmpty)
                   Polygon(
                     points: const [
                       LatLng(16.1450, 120.5350),
@@ -1240,13 +1598,26 @@ class _HomeScreenState extends State<HomeScreen>
             children: [
               _buildMapPill(
                 icon: Icons.waves,
-                label: 'Flood Map',
-                isActive: _showFloodOverlay,
-                activeColor: Colors.blue,
+                label: _floodZones.isNotEmpty ? 'Floods (${_floodZones.length})' : 'Flood Map',
+                isActive: _showFloodOverlay || _floodZones.isNotEmpty,
+                activeColor: _floodZones.isNotEmpty ? Colors.red : Colors.blue,
                 onTap: () {
-                  setState(() => _showFloodOverlay = !_showFloodOverlay);
-                  if (_showFloodOverlay) {
-                    _animatedMapMove(const LatLng(16.1400, 120.5550), 13.5);
+                  if (_floodZones.isNotEmpty) {
+                    final z = _floodZones[_floodFocusIdx % _floodZones.length];
+                    _floodFocusIdx = (_floodFocusIdx + 1) % _floodZones.length;
+                    if (z is Map) {
+                      final lat = double.tryParse(z['center_lat']?.toString() ?? '');
+                      final lng = double.tryParse(z['center_lng']?.toString() ?? '');
+                      if (lat != null && lng != null) {
+                        _animatedMapMove(LatLng(lat, lng), 16.0);
+                      }
+                      _showFloodZoneSheet(Map<String, dynamic>.from(z));
+                    }
+                  } else {
+                    setState(() => _showFloodOverlay = !_showFloodOverlay);
+                    if (_showFloodOverlay) {
+                      _animatedMapMove(const LatLng(16.1400, 120.5550), 13.5);
+                    }
                   }
                 },
               ),
@@ -1300,7 +1671,14 @@ class _HomeScreenState extends State<HomeScreen>
             left: 16,
             right: 16,
             child: GestureDetector(
-              onTap: () => setState(() => _showBroadcastBanner = false),
+              onTap: () {
+                final lat = double.tryParse(_latestBroadcast?['center_lat']?.toString() ?? '');
+                final lng = double.tryParse(_latestBroadcast?['center_lng']?.toString() ?? '');
+                if (lat != null && lng != null) {
+                  _animatedMapMove(LatLng(lat, lng), 16.5);
+                }
+                setState(() => _showBroadcastBanner = false);
+              },
               child: Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(

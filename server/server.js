@@ -5207,12 +5207,39 @@ app.get('/api/barangay/dashboard-state', verifyAdminMiddleware(['barangay_admin'
     }
 });
 
-// 3. Get Active Flood Zones (Public & Dashboard Map Layer)
+// 3. Get Active Flood Zones (Public & Dashboard Map Layer — All Flooded Barangays)
 app.get('/api/flood-zones', async (req, res) => {
     try {
         const state = await getDBState();
-        const activeZones = (state.flood_zones || []).filter(z => !['resolved', 'rejected', 'deleted'].includes(String(z.status || '').toLowerCase()));
-        res.json({ success: true, flood_zones: activeZones });
+        const activeZones = (state.flood_zones || []).filter(z => !['resolved', 'rejected', 'deleted', 'subsided'].includes(String(z.status || '').toLowerCase()));
+        const sevRank = { low: 1, moderate: 2, high: 3, critical: 4 };
+        const brgyMap = {};
+        activeZones.forEach(z => {
+            const b = z.barangay || 'Unknown';
+            const sev = String(z.severity || 'high').toLowerCase();
+            if (!brgyMap[b]) {
+                brgyMap[b] = {
+                    barangay: b,
+                    active_zones: 0,
+                    highest_severity: sev,
+                    center_lat: z.center_lat || (Array.isArray(z.coordinates) && z.coordinates[0] && z.coordinates[0][0]) || null,
+                    center_lng: z.center_lng || (Array.isArray(z.coordinates) && z.coordinates[0] && z.coordinates[0][1]) || null,
+                    latest_update: Number(z.created_at) || 0
+                };
+            }
+            brgyMap[b].active_zones += 1;
+            if ((sevRank[sev] || 0) > (sevRank[brgyMap[b].highest_severity] || 0)) {
+                brgyMap[b].highest_severity = sev;
+            }
+            if ((Number(z.created_at) || 0) > brgyMap[b].latest_update) {
+                brgyMap[b].latest_update = Number(z.created_at) || 0;
+            }
+        });
+        res.json({
+            success: true,
+            flood_zones: activeZones,
+            flooded_barangays: Object.values(brgyMap)
+        });
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
     }
@@ -5316,18 +5343,32 @@ async function handleCreateBarangayFloodReport(req, res) {
             description: descText,
             photo_url: photo_url || null,
             created_by: officialName,
-            verified_by: null,
+            verified_by: officialName,
             assigned_responder: null,
-            status: 'Pending Verification',
+            status: 'Active',
             created_at: ts,
             updated_at: ts
         };
 
-        // Create corresponding MDRRMO incident record (NO automatic responder dispatch)
+        // Immediately create barangay-scoped flood notification for Kabarangay (no MDRRMO approval needed)
+        const autoNotification = {
+            id: `BN-FLOOD-${ts}`,
+            barangay: resolvedBarangay,
+            title: `🌊 FLOOD ALERT: Barangay ${resolvedBarangay}`,
+            message: `May baha sa ${locText} (${sevLabel}). ${descText} Tingnan ang mapa sa ALERTO-POZ para makita ang eksaktong binabahang lugar.`,
+            severity: sevKey,
+            sent_by: officialName,
+            flood_zone_id: floodId,
+            center_lat: centerLat,
+            center_lng: centerLng,
+            created_at: ts
+        };
+
+        // Create corresponding MDRRMO incident record so MDRRMO sees all flooded barangays (NO automatic responder dispatch)
         const createdIncident = {
             id: incidentId,
             category: 'report',
-            details: `[BARANGAY FLOOD REPORT - ${sevKey.toUpperCase()}] ${locText}: ${descText}`,
+            details: `[BARANGAY FLOOD ALERT - ${sevKey.toUpperCase()}] ${locText}: ${descText}`,
             lat: centerLat,
             lng: centerLng,
             reporter: officialName,
@@ -5347,8 +5388,8 @@ async function handleCreateBarangayFloodReport(req, res) {
         if (useMySQL && pool) {
             await pool.query(
                 `INSERT INTO flood_zones
-                 (id, barangay, device_id, trigger_event_id, incident_id, shape_type, coordinates, geojson, radius, center_lat, center_lng, severity, location_label, description, photo_url, created_by, status, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 (id, barangay, device_id, trigger_event_id, incident_id, shape_type, coordinates, geojson, radius, center_lat, center_lng, severity, location_label, description, photo_url, created_by, verified_by, status, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                     savedFloodZone.id,
                     savedFloodZone.barangay,
@@ -5366,8 +5407,22 @@ async function handleCreateBarangayFloodReport(req, res) {
                     savedFloodZone.description,
                     savedFloodZone.photo_url,
                     savedFloodZone.created_by,
+                    savedFloodZone.verified_by,
                     savedFloodZone.status,
                     ts,
+                    ts
+                ]
+            );
+            await pool.query(
+                "INSERT INTO barangay_notifications (id, barangay, title, message, severity, sent_by, flood_zone_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    autoNotification.id,
+                    autoNotification.barangay,
+                    autoNotification.title,
+                    autoNotification.message,
+                    autoNotification.severity,
+                    autoNotification.sent_by,
+                    autoNotification.flood_zone_id,
                     ts
                 ]
             );
@@ -5381,6 +5436,8 @@ async function handleCreateBarangayFloodReport(req, res) {
             const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
             if (!db.flood_zones) db.flood_zones = [];
             db.flood_zones.unshift(savedFloodZone);
+            if (!db.barangay_notifications) db.barangay_notifications = [];
+            db.barangay_notifications.unshift(autoNotification);
             if (trigger_event_id && Array.isArray(db.hardware_button_events)) {
                 const ev = db.hardware_button_events.find(e => e.id === trigger_event_id);
                 if (ev) {
@@ -5394,6 +5451,17 @@ async function handleCreateBarangayFloodReport(req, res) {
         }
 
         const dbState = await getDBState();
+        const brgyRoom = `barangay:${normalizeBrgyKey(resolvedBarangay)}`;
+
+        // 1. Immediately notify Kabarangay (that barangay's room: residents + Barangay Dashboard)
+        io.to(brgyRoom).emit('barangay-community-notification', autoNotification);
+        // 2. Broadcast live flood alert & polygon so citizen web/mobile apps draw the flooded area immediately & filter notification to target barangay
+        io.emit('barangay-flood-alert', {
+            barangay: resolvedBarangay,
+            floodZone: savedFloodZone,
+            notification: autoNotification
+        });
+        // 3. Update all maps (MDRRMO Command Center sees all flooded barangays, plus Citizen Web/Mobile)
         io.emit('flood-zone-updated', {
             floodZone: savedFloodZone,
             flood_zones: dbState.flood_zones || []
@@ -5405,6 +5473,7 @@ async function handleCreateBarangayFloodReport(req, res) {
             success: true,
             floodZone: savedFloodZone,
             floodReport: savedFloodZone,
+            notification: autoNotification,
             incident: createdIncident
         });
     } catch (e) {

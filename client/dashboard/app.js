@@ -1019,10 +1019,53 @@ class CommandDashboard {
 
     renderMdrrmoFloodReports() {
         const tbody = document.getElementById("mdrrmo-flood-reports-tbody");
+        const chipsContainer = document.getElementById("mdrrmo-flooded-barangays-chips");
+        const countBadge = document.getElementById("mdrrmo-flooded-barangays-count");
+        const reports = (this.flood_zones || []).filter(z => !['deleted', 'subsided'].includes(String(z.status || '').toLowerCase()));
+        const activeReports = reports.filter(z => !['resolved', 'rejected'].includes(String(z.status || '').toLowerCase()));
+
+        // Render Multi-Barangay Flooded Summary Chips for MDRRMO
+        if (chipsContainer || countBadge) {
+            const sevRank = { low: 1, moderate: 2, high: 3, critical: 4 };
+            const byBrgy = {};
+            activeReports.forEach(z => {
+                const b = z.barangay || 'Unknown';
+                const sev = String(z.severity || 'high').toLowerCase();
+                if (!byBrgy[b]) {
+                    byBrgy[b] = { barangay: b, count: 0, severity: sev, latestId: z.id };
+                }
+                byBrgy[b].count += 1;
+                if ((sevRank[sev] || 0) > (sevRank[byBrgy[b].severity] || 0)) {
+                    byBrgy[b].severity = sev;
+                    byBrgy[b].latestId = z.id;
+                }
+            });
+            const brgyList = Object.values(byBrgy);
+            if (countBadge) {
+                countBadge.textContent = `${brgyList.length} ${brgyList.length === 1 ? 'Barangay' : 'Barangays'} Flooded`;
+                countBadge.style.background = brgyList.length > 0 ? '#dc2626' : '#0284c7';
+            }
+            if (chipsContainer) {
+                if (brgyList.length === 0) {
+                    chipsContainer.innerHTML = `<span style="font-size: 12px; color: #475569;">No active barangay flood alerts reported.</span>`;
+                } else {
+                    chipsContainer.innerHTML = brgyList.map(item => {
+                        const st = this.getFloodSeverityStyle(item.severity);
+                        return `
+                            <button type="button" onclick="window.dashFocusFloodZone('${item.latestId}')" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1.5px solid ${st.color}; background: white; color: ${st.color}; font-size: 12px; font-weight: 800; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,0.06);">
+                                <i class="fa-solid fa-house-flood-water"></i>
+                                <span>Brgy. ${item.barangay}</span>
+                                <span style="background: ${st.color}; color: white; padding: 1px 6px; border-radius: 999px; font-size: 10px; text-transform: uppercase;">${item.severity} (${item.count})</span>
+                            </button>
+                        `;
+                    }).join('');
+                }
+            }
+        }
+
         if (!tbody) return;
-        const reports = (this.flood_zones || []).filter(z => !['deleted'].includes(String(z.status || '').toLowerCase()));
         if (reports.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="7" class="text-center" style="padding: 24px">No barangay flood reports submitted yet.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center" style="padding: 24px">No barangay flood alerts reported yet.</td></tr>`;
             return;
         }
 
@@ -1036,7 +1079,7 @@ class CommandDashboard {
             return html;
         };
 
-        const statuses = ['Pending Verification', 'Verified', 'Under Response', 'Resolved', 'Rejected'];
+        const statuses = ['Active', 'Under Response', 'Resolved'];
 
         tbody.innerHTML = reports.map(z => {
             const date = new Date(Number(z.created_at) || Date.now()).toLocaleString();
@@ -1044,7 +1087,8 @@ class CommandDashboard {
             const ptsCount = Array.isArray(z.coordinates) ? z.coordinates.length : 0;
             const lat = z.center_lat || (Array.isArray(z.coordinates) && z.coordinates[0] && z.coordinates[0][0]) || 16.1187;
             const lng = z.center_lng || (Array.isArray(z.coordinates) && z.coordinates[0] && z.coordinates[0][1]) || 120.5668;
-            const curStatus = z.status || 'Pending Verification';
+            const rawStatus = z.status || 'Active';
+            const curStatus = statuses.some(s => s.toLowerCase() === rawStatus.toLowerCase()) ? rawStatus : 'Active';
             const statusSelectHtml = statuses.map(s => `<option value="${s}" ${curStatus.toLowerCase() === s.toLowerCase() ? 'selected' : ''}>${s}</option>`).join('');
             const photoHtml = z.photo_url ? `<div style="margin-top:6px;"><img src="${z.photo_url}" class="id-doc-preview-img" style="max-height:48px; border-radius:6px; cursor:pointer; border:1px solid var(--border-color);" title="Click to view attachment" /></div>` : '';
 
@@ -1055,29 +1099,30 @@ class CommandDashboard {
                     <td>
                         <div style="font-weight:700; font-size:12px;">${z.location_label || `Brgy. ${z.barangay}`}</div>
                         <div style="font-size:11px; color:var(--text-secondary);">Polygon (${ptsCount} vertices)</div>
-                        <button type="button" class="btn btn-secondary" style="margin-top:4px; padding:4px 8px; font-size:11px;" onclick="window.dashViewMapLocation(${lat}, ${lng}, '${z.incident_id || ''}')">
+                        <button type="button" class="btn btn-secondary" style="margin-top:4px; padding:4px 8px; font-size:11px;" onclick="window.dashFocusFloodZone('${z.id}')">
                             <i class="fa-solid fa-draw-polygon"></i> View Polygon on Map
                         </button>
                     </td>
                     <td><span style="display:inline-block; padding:4px 8px; border-radius:999px; font-size:11px; font-weight:800; background:${style.fillColor}22; color:${style.color}; border:1px solid ${style.color}; text-transform:uppercase;">${z.severity || 'High'}</span></td>
                     <td style="max-width:240px; font-size:12px;">${z.description || ''}${photoHtml}</td>
                     <td>
-                        <div style="display:flex; flex-direction:column; gap:6px; min-width:175px;">
-                            <select id="mdrrmo-flood-status-${z.id}" style="padding:6px 8px; border-radius:6px; border:1px solid var(--border-color); font-size:12px; font-weight:700;">
-                                ${statusSelectHtml}
-                            </select>
-                            <select id="mdrrmo-flood-resp-${z.id}" style="padding:6px 8px; border-radius:6px; border:1px solid var(--border-color); font-size:11px;">
-                                ${responderOptions(z.assigned_responder)}
-                            </select>
-                        </div>
+                        <select id="mdrrmo-flood-status-${z.id}" style="padding:6px 8px; border-radius:6px; border:1px solid var(--border-color); font-size:12px; font-weight:700; min-width:130px;">
+                            ${statusSelectHtml}
+                        </select>
+                        <div style="font-size:10px; color:#16a34a; font-weight:700; margin-top:4px;"><i class="fa-solid fa-check-circle"></i> Kabarangay Notified</div>
+                    </td>
+                    <td>
+                        <select id="mdrrmo-flood-resp-${z.id}" style="padding:6px 8px; border-radius:6px; border:1px solid var(--border-color); font-size:11px; min-width:150px;">
+                            ${responderOptions(z.assigned_responder)}
+                        </select>
                     </td>
                     <td>
                         <div style="display:flex; flex-direction:column; gap:6px;">
                             <button type="button" class="btn btn-primary" style="padding:6px 10px; font-size:11px;" onclick="window.dashUpdateFloodReport('${z.id}')">
-                                <i class="fa-solid fa-floppy-disk"></i> Update Status / Assign
+                                <i class="fa-solid fa-floppy-disk"></i> Update / Assign
                             </button>
-                            <button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:11px;" onclick="window.dashPrefillBrgyNotif('${z.barangay}', 'Babala sa Baha sa ${z.location_label || 'Brgy. ' + z.barangay}: Pinapayuhan ang mga residente na mag-ingat at umiwas sa binabahang lugar.')">
-                                <i class="fa-solid fa-bullhorn"></i> Notify Barangay
+                            <button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:11px;" onclick="window.dashPrefillBrgyNotif('${z.barangay}', 'MDRRMO Advisory para sa ${z.location_label || 'Brgy. ' + z.barangay}: Pinapayuhan ang mga residente na mag-ingat at umiwas sa binabahang lugar.')">
+                                <i class="fa-solid fa-bullhorn"></i> Follow-up Alert
                             </button>
                         </div>
                     </td>
@@ -1123,7 +1168,7 @@ class CommandDashboard {
         if (!tbody || !this.assistanceRequests) return;
         
         if (this.assistanceRequests.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="7" class="text-center" style="padding: 24px">No assistance requests pending.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center" style="padding: 24px">No assistance requests pending.</td></tr>`;
             return;
         }
 
@@ -1158,14 +1203,14 @@ class CommandDashboard {
                   </td>
                   <td style="max-width:240px; font-size:12px;">${req.description || ''}${photoHtml}</td>
                   <td>
-                    <div style="display:flex; flex-direction:column; gap:6px; min-width:175px;">
-                        <select id="mdrrmo-assist-status-${req.id}" style="padding:6px 8px; border-radius:6px; border:1px solid var(--border-color); font-size:12px; font-weight:700;">
-                            ${statusSelectHtml}
-                        </select>
-                        <select id="mdrrmo-assist-resp-${req.id}" style="padding:6px 8px; border-radius:6px; border:1px solid var(--border-color); font-size:11px;">
-                            ${responderOptions(req.assigned_responder)}
-                        </select>
-                    </div>
+                    <select id="mdrrmo-assist-status-${req.id}" style="padding:6px 8px; border-radius:6px; border:1px solid var(--border-color); font-size:12px; font-weight:700; min-width:120px;">
+                        ${statusSelectHtml}
+                    </select>
+                  </td>
+                  <td>
+                    <select id="mdrrmo-assist-resp-${req.id}" style="padding:6px 8px; border-radius:6px; border:1px solid var(--border-color); font-size:11px; min-width:150px;">
+                        ${responderOptions(req.assigned_responder)}
+                    </select>
                   </td>
                   <td>
                     <div style="display:flex; flex-direction:column; gap:6px;">
@@ -3414,7 +3459,7 @@ class CommandDashboard {
         }
 
         // Modal open/close & option switching
-        const btnOpenModal = document.getElementById("btn-open-brgy-emergency-modal");
+        const btnOpenModal = document.getElementById("btn-open-brgy-report-modal") || document.getElementById("btn-open-brgy-emergency-modal");
         if (btnOpenModal) {
             btnOpenModal.addEventListener("click", () => {
                 this.openBarangayEmergencyModal({
@@ -3446,14 +3491,14 @@ class CommandDashboard {
             });
         }
 
-        const btnBackFromFlood = document.getElementById("btn-back-to-choice-from-flood");
+        const btnBackFromFlood = document.getElementById("btn-back-from-flood-form") || document.getElementById("btn-back-to-choice-from-flood");
         if (btnBackFromFlood) {
             btnBackFromFlood.addEventListener("click", () => {
                 this.switchEmergencyModalView('choice');
             });
         }
 
-        const btnBackFromAssist = document.getElementById("btn-back-to-choice-from-assist");
+        const btnBackFromAssist = document.getElementById("btn-back-from-assist-form") || document.getElementById("btn-back-to-choice-from-assist");
         if (btnBackFromAssist) {
             btnBackFromAssist.addEventListener("click", () => {
                 this.switchEmergencyModalView('choice');
@@ -3520,7 +3565,7 @@ class CommandDashboard {
         const brgy = (triggerEvent && triggerEvent.barangay) || (this.user && this.user.barangay) || 'Buneg';
         const devId = (triggerEvent && triggerEvent.device_id) || 'ESP32-GPIO16';
         const timeStr = new Date((triggerEvent && (triggerEvent.pressed_at || triggerEvent.timestamp)) || Date.now()).toLocaleString();
-        const badge = document.getElementById("brgy-modal-trigger-meta");
+        const badge = document.getElementById("brgy-modal-event-meta") || document.getElementById("brgy-modal-trigger-meta");
         if (badge) {
             badge.textContent = triggerEvent && triggerEvent.manual
                 ? `Barangay ${brgy} Official Manual Report (${timeStr})`
@@ -3973,11 +4018,55 @@ class CommandDashboard {
         }
         this.commandFloodZoneLayers = [];
 
-        (this.flood_zones || []).forEach(zone => {
-            if (['deleted', 'subsided', 'rejected'].includes(String(zone.status || '').toLowerCase())) return;
+        const activeZones = (this.flood_zones || []).filter(zone =>
+            !['deleted', 'subsided', 'rejected', 'resolved'].includes(String(zone.status || 'active').toLowerCase())
+        );
+
+        activeZones.forEach(zone => {
             const layer = this.createFloodZoneLeafletLayer(zone, this.map);
             if (layer) this.commandFloodZoneLayers.push(layer);
         });
+
+        // Update floating Active Flooded Barangays pill bar on the Command Map
+        const overlay = document.getElementById("map-active-floods-overlay");
+        const pillsEl = document.getElementById("map-active-floods-pills");
+        if (overlay && pillsEl) {
+            if (activeZones.length === 0) {
+                overlay.classList.add("hidden");
+                pillsEl.innerHTML = "";
+            } else {
+                const sevRank = { low: 1, moderate: 2, high: 3, critical: 4 };
+                const byBrgy = {};
+                activeZones.forEach(z => {
+                    const b = z.barangay || 'Unknown';
+                    const sev = String(z.severity || 'high').toLowerCase();
+                    if (!byBrgy[b]) byBrgy[b] = { barangay: b, count: 0, severity: sev, latestId: z.id };
+                    byBrgy[b].count += 1;
+                    if ((sevRank[sev] || 0) > (sevRank[byBrgy[b].severity] || 0)) {
+                        byBrgy[b].severity = sev;
+                        byBrgy[b].latestId = z.id;
+                    }
+                });
+                const brgyList = Object.values(byBrgy);
+                const labelPill = `
+                    <span style="display:inline-flex; align-items:center; gap:6px; padding:5px 11px; border-radius:999px; background:rgba(15,23,42,0.88); color:#ffffff; font-size:11px; font-weight:800; box-shadow:0 2px 8px rgba(0,0,0,0.25);">
+                        <i class="fa-solid fa-water" style="color:#38bdf8;"></i>
+                        FLOODED BARANGAYS (${brgyList.length}):
+                    </span>
+                `;
+                const brgyPills = brgyList.map(item => {
+                    const st = this.getFloodSeverityStyle(item.severity);
+                    return `
+                        <button type="button" onclick="window.dashFocusFloodZone('${item.latestId}')" style="display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border-radius:999px; border:1.5px solid ${st.color}; background:rgba(255,255,255,0.96); color:${st.color}; font-size:11px; font-weight:800; cursor:pointer; box-shadow:0 2px 8px rgba(0,0,0,0.2);">
+                            <span>Brgy. ${item.barangay}</span>
+                            <span style="background:${st.color}; color:white; padding:1px 5px; border-radius:999px; font-size:9px; text-transform:uppercase;">${item.severity}</span>
+                        </button>
+                    `;
+                }).join('');
+                pillsEl.innerHTML = labelPill + brgyPills;
+                overlay.classList.remove("hidden");
+            }
+        }
     }
 
     renderFloodZonesOnDrawMap() {
@@ -4085,7 +4174,7 @@ class CommandDashboard {
             });
             const data = await res.json();
             if (data.success) {
-                alert("✅ Flood Report submitted to MDRRMO Command Center!");
+                alert(`✅ Flood Alert Sent!\n\n• Automatic nang na-notify ang mga kabarangay ng Barangay ${brgyName}.\n• Nakikita na agad sa mapa ng Citizen at MDRRMO Command Center ang binabahang lugar.`);
                 if (descInput) descInput.value = "";
                 const photoEl = document.getElementById("brgy-flood-photo");
                 if (photoEl) photoEl.value = "";
@@ -4109,7 +4198,7 @@ class CommandDashboard {
             alert("Network error while submitting flood report.");
         } finally {
             if (submitBtn) {
-                submitBtn.innerHTML = ogText || '<i class="fa-solid fa-paper-plane"></i> Submit Flood Report to MDRRMO';
+                submitBtn.innerHTML = ogText || '<i class="fa-solid fa-bullhorn"></i> Submit Flood Report & Notify Kabarangay';
                 submitBtn.disabled = false;
             }
         }
@@ -4118,11 +4207,11 @@ class CommandDashboard {
     async handleBarangayAssist() {
         const typeInput = document.getElementById("brgy-assist-type");
         const locInput = document.getElementById("brgy-assist-location");
-        const peopleInput = document.getElementById("brgy-assist-affected-people");
+        const peopleInput = document.getElementById("brgy-assist-people") || document.getElementById("brgy-assist-affected-people");
         const latInput = document.getElementById("brgy-assist-lat");
         const lngInput = document.getElementById("brgy-assist-lng");
         const descInput = document.getElementById("brgy-assist-desc");
-        const submitBtn = document.getElementById("btn-submit-assistance-request");
+        const submitBtn = document.getElementById("btn-submit-assist-request") || document.getElementById("btn-submit-assistance-request");
 
         const assistance_type = typeInput ? typeInput.value : "Rescue Team";
         const location_label = locInput ? locInput.value.trim() : "";
@@ -4227,48 +4316,52 @@ class CommandDashboard {
 
     renderBarangayHardwareStatus() {
         const brgyName = (this.user && this.user.barangay) || 'Buneg';
-        const nameEl = document.getElementById("brgy-info-assigned-name");
-        const subEl = document.getElementById("brgy-info-official-sub");
+        const nameEl = document.getElementById("brgy-dash-assigned-name") || document.getElementById("brgy-info-assigned-name");
+        const subEl = document.getElementById("brgy-dash-official-name") || document.getElementById("brgy-info-official-sub");
         if (nameEl) nameEl.textContent = `Barangay ${brgyName}`;
         if (subEl) subEl.textContent = `${(this.user && this.user.name) || 'Authorized Barangay Official'} • Pozorrubio`;
 
         const myBrgyLower = brgyName.toLowerCase();
         const dev = (this.hardware_devices || []).find(d => String(d.barangay || '').trim().toLowerCase() === myBrgyLower) || (this.hardware_devices || [])[0];
-        const statusPill = document.getElementById("brgy-esp32-status-pill");
-        const devIdEl = document.getElementById("brgy-esp32-device-id");
-        const lastSeenEl = document.getElementById("brgy-esp32-last-seen");
-        const lastPressEl = document.getElementById("brgy-esp32-last-press");
-        const lastPressStatusEl = document.getElementById("brgy-esp32-last-press-status");
+        const statusPill = document.getElementById("brgy-dash-device-status") || document.getElementById("brgy-esp32-status-pill");
+        const devIdEl = document.getElementById("brgy-dash-device-id") || document.getElementById("brgy-esp32-device-id");
+        const lastSeenEl = document.getElementById("brgy-dash-last-conn") || document.getElementById("brgy-esp32-last-seen");
+        const lastPressEl = document.getElementById("brgy-dash-last-press") || document.getElementById("brgy-esp32-last-press");
+        const lastPressStatusEl = document.getElementById("brgy-dash-total-presses") || document.getElementById("brgy-esp32-last-press-status");
 
         if (dev) {
             const isOnline = dev.is_online !== undefined
                 ? Boolean(dev.is_online)
-                : Boolean(dev.last_seen && (Date.now() - Number(dev.last_seen) < 90000));
+                : Boolean((dev.last_seen || dev.last_connection) && (Date.now() - Number(dev.last_seen || dev.last_connection) < 90000));
 
             if (statusPill) {
+                statusPill.style.background = isOnline ? "#dcfce7" : "#fee2e2";
+                statusPill.style.color = isOnline ? "#15803d" : "#dc2626";
                 statusPill.innerHTML = isOnline
-                    ? `<span style="color:#16a34a;">● ONLINE</span>`
-                    : `<span style="color:#dc2626;">● OFFLINE</span>`;
+                    ? `<span style="width:8px; height:8px; border-radius:50%; background:currentColor;"></span> Online`
+                    : `<span style="width:8px; height:8px; border-radius:50%; background:currentColor;"></span> Offline`;
             }
-            if (devIdEl) devIdEl.textContent = `Device ID: ${dev.device_id} (GPIO ${dev.gpio_pin || 16})`;
+            if (devIdEl) devIdEl.textContent = `Device: ${dev.device_id} (GPIO ${dev.gpio_pin || 16})`;
             if (lastSeenEl) {
-                lastSeenEl.textContent = dev.last_seen
-                    ? new Date(Number(dev.last_seen)).toLocaleString()
-                    : "Awaiting first heartbeat";
+                const tsConn = dev.last_seen || dev.last_connection;
+                lastSeenEl.textContent = tsConn
+                    ? new Date(Number(tsConn)).toLocaleString()
+                    : "No heartbeat yet";
             }
         }
 
-        const latestEvent = (this.hardware_button_events || [])[0];
+        const events = this.hardware_button_events || [];
+        const latestEvent = events[0];
         if (latestEvent) {
             if (lastPressEl) {
-                lastPressEl.textContent = new Date(Number(latestEvent.pressed_at || latestEvent.timestamp)).toLocaleString();
+                lastPressEl.textContent = new Date(Number(latestEvent.created_at || latestEvent.pressed_at || latestEvent.timestamp)).toLocaleString();
             }
             if (lastPressStatusEl) {
-                lastPressStatusEl.textContent = `Event ${latestEvent.id} • Status: ${(latestEvent.status || 'delivered').toUpperCase()}`;
+                lastPressStatusEl.textContent = `${events.length} recorded event(s) • Latest: ${(latestEvent.status || 'delivered').toUpperCase()}`;
             }
         } else {
-            if (lastPressEl) lastPressEl.textContent = "No press recorded";
-            if (lastPressStatusEl) lastPressStatusEl.textContent = "Awaiting physical button event";
+            if (lastPressEl) lastPressEl.textContent = "None recorded";
+            if (lastPressStatusEl) lastPressStatusEl.textContent = "0 recorded events";
         }
     }
 
@@ -4283,7 +4376,7 @@ class CommandDashboard {
         if (countBadge) countBadge.textContent = String(list.length);
 
         if (list.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="5" class="text-center" style="padding: 18px; color: var(--text-muted);">No flood reports submitted yet.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" class="text-center" style="padding: 18px; color: var(--text-muted);">No flood reports submitted yet.</td></tr>`;
             return;
         }
 
@@ -4300,9 +4393,10 @@ class CommandDashboard {
                     </td>
                     <td><span style="padding:3px 8px; border-radius:999px; font-size:10px; font-weight:800; background:${style.fillColor}22; color:${style.color}; border:1px solid ${style.color}; text-transform:uppercase;">${z.severity || 'High'}</span></td>
                     <td>
-                        <span class="status-pill" style="font-size:11px; font-weight:700;">${z.status || 'Pending Verification'}</span>
-                        ${z.assigned_responder ? `<div style="font-size:10px; color:var(--text-secondary); margin-top:3px;">Responder: <strong>${z.assigned_responder}</strong></div>` : ''}
+                        <span class="status-pill" style="font-size:11px; font-weight:700;">${z.status || 'Active'}</span>
+                        <div style="font-size:10px; color:#16a34a; font-weight:700; margin-top:2px;">Kabarangay Notified</div>
                     </td>
+                    <td style="font-size:11px; font-weight:600;">${z.assigned_responder || '<span style="color:var(--text-muted);">Monitoring</span>'}</td>
                     <td>
                         <div style="display:flex; gap:6px;">
                             <button type="button" class="btn btn-secondary" style="padding:4px 8px; font-size:11px;" onclick="window.dashFocusFloodZone('${z.id}')" title="View on Command Map">
@@ -4351,7 +4445,7 @@ class CommandDashboard {
     }
 
     renderBarangayHardwareEventHistory() {
-        const tbody = document.getElementById("brgy-hw-event-history-tbody");
+        const tbody = document.getElementById("brgy-button-events-tbody") || document.getElementById("brgy-hw-event-history-tbody");
         if (!tbody) return;
 
         const events = this.hardware_button_events || [];
@@ -4361,20 +4455,20 @@ class CommandDashboard {
         }
 
         tbody.innerHTML = events.map(ev => {
-            const timeStr = new Date(Number(ev.pressed_at || ev.timestamp) || Date.now()).toLocaleString();
+            const timeStr = new Date(Number(ev.created_at || ev.pressed_at || ev.timestamp) || Date.now()).toLocaleString();
             return `
                 <tr>
                     <td style="font-size:11px;">${timeStr}</td>
-                    <td style="font-family:monospace; font-size:11px; font-weight:700;">${ev.id}</td>
-                    <td style="font-size:11px;">${ev.device_id}</td>
+                    <td style="font-size:11px; font-family:monospace;">${ev.device_id}</td>
                     <td><span class="status-pill" style="font-size:10px; font-weight:700; text-transform:uppercase;">${ev.status || 'delivered'}</span></td>
+                    <td style="font-family:monospace; font-size:11px; font-weight:700;">${ev.report_id || '-'}</td>
                 </tr>
             `;
         }).join('');
     }
 
     renderBarangayCommunityNotifications() {
-        const container = document.getElementById("brgy-community-notifications-list");
+        const container = document.getElementById("brgy-community-notifs-list") || document.getElementById("brgy-community-notifications-list");
         if (!container) return;
 
         const myBrgy = (this.user && this.user.barangay) ? String(this.user.barangay).trim().toLowerCase() : '';

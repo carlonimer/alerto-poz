@@ -570,6 +570,23 @@ class ApiService {
     }
   }
 
+  /// GET /api/flood-zones (Active barangay flood polygons across Pozorrubio)
+  static Future<List<dynamic>> getFloodZones() async {
+    try {
+      final res = await http.get(
+        Uri.parse('$baseUrl/api/flood-zones'),
+        headers: await _getHeaders(auth: false),
+      );
+      final data = jsonDecode(res.body);
+      if (data is Map && data['flood_zones'] is List) {
+        return List<dynamic>.from(data['flood_zones']);
+      }
+      return [];
+    } catch (_) {
+      return [];
+    }
+  }
+
   // ───────── Weather Status ─────────
 
   /// GET /api/weather-status (Public / All users)

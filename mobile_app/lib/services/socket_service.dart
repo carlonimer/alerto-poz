@@ -143,10 +143,27 @@ class SocketService {
     emit('citizen-checkin-alert', payload);
   }
 
+  static void registerCitizenBarangay(String barangay) {
+    final cleaned = barangay.trim();
+    if (cleaned.isNotEmpty) {
+      emit('register-citizen-barangay', {'barangay': cleaned});
+    }
+  }
+
   // ───────── Convenience listeners (EXACT web event names) ─────────
 
   /// Web: socket.on('broadcast-advisory', (data) => { ... })
   static void onBroadcastAdvisory(EventCallback cb) => on('broadcast-advisory', cb);
+
+  /// Live barangay flood zone polygon updates
+  static void onFloodZoneUpdated(EventCallback cb) => on('flood-zone-updated', cb);
+
+  /// Instant barangay flood alert (polygon + kabarangay notification)
+  static void onBarangayFloodAlert(EventCallback cb) => on('barangay-flood-alert', cb);
+
+  /// Barangay-scoped community notification
+  static void onBarangayCommunityNotification(EventCallback cb) =>
+      on('barangay-community-notification', cb);
 
   /// Web: socket.on('chat-message-receive', (msg) => { ... })
   static void onChatMessageReceive(EventCallback cb) => on('chat-message-receive', cb);
