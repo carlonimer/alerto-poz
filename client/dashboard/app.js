@@ -34,6 +34,9 @@ class CommandDashboard {
         this.barangayNotifications = [];
         this.activeHardwareEventId = null;
         this.handledHardwareEventIds = new Set();
+        this.isEmergencyModalActive = false;
+        this.isSimulatingHardwareTrigger = false;
+        this.lastEmergencyModalActionTs = 0;
         
         this.selectedIncident = null;
         
@@ -584,7 +587,7 @@ class CommandDashboard {
                 this.socket.emit('register-admin-session', { token });
             }
             if (this.user && this.user.type === 'barangay_admin') {
-                this.loadBarangayDashboardState();
+                this.loadBarangayDashboardState({ checkPendingEvent: true });
             }
         });
         
@@ -617,7 +620,7 @@ class CommandDashboard {
             
             this.renderAll();
             if (this.user && this.user.type === 'barangay_admin') {
-                this.loadBarangayDashboardState();
+                this.loadBarangayDashboardState({ checkPendingEvent: false });
             }
         });
 
@@ -3474,6 +3477,7 @@ class CommandDashboard {
         const btnOpenModal = document.getElementById("btn-open-brgy-report-modal") || document.getElementById("btn-open-brgy-emergency-modal");
         if (btnOpenModal) {
             btnOpenModal.addEventListener("click", () => {
+                if (this.isEmergencyModalOpen()) return;
                 this.openBarangayEmergencyModal({
                     manual: true,
                     barangay: (this.user && this.user.barangay) || 'Buneg',
@@ -3485,7 +3489,7 @@ class CommandDashboard {
         const btnCloseModal = document.getElementById("btn-close-brgy-emergency-modal");
         if (btnCloseModal) {
             btnCloseModal.addEventListener("click", () => {
-                this.closeBarangayEmergencyModal();
+                this.closeBarangayEmergencyModal({ submitted: false });
             });
         }
 
@@ -3557,6 +3561,11 @@ class CommandDashboard {
         const btnSimEsp32 = document.getElementById("btn-simulate-esp32-trigger");
         if (btnSimEsp32) {
             btnSimEsp32.addEventListener("click", async () => {
+                // Prevent duplicate/spam clicks if modal is already open or request is in flight
+                if (this.isEmergencyModalOpen() || this.isSimulatingHardwareTrigger) return;
+                this.isSimulatingHardwareTrigger = true;
+                btnSimEsp32.disabled = true;
+
                 const brgy = (this.user && this.user.barangay) || 'Buneg';
                 try {
                     const res = await fetch("/api/hardware/trigger", {
@@ -3571,24 +3580,67 @@ class CommandDashboard {
                         })
                     });
                     const data = await res.json();
-                    if (data && data.event) {
+                    // Only open modal if not deduplicated/already-open (socket handler may already have opened it)
+                    if (data && data.event && !data.duplicate && !data.modal_already_open && !this.isEmergencyModalOpen()) {
                         this.handleHardwareButtonPressed(data.event);
                     }
                 } catch (e) {
-                    this.handleHardwareButtonPressed({
-                        id: 'HW-SIM-' + Date.now(),
-                        device_id: 'ALERTO-DEMO-01',
-                        barangay: brgy,
-                        timestamp: Date.now()
-                    });
+                    if (!this.isEmergencyModalOpen()) {
+                        this.handleHardwareButtonPressed({
+                            id: 'HW-SIM-' + Date.now(),
+                            device_id: 'ALERTO-DEMO-01',
+                            barangay: brgy,
+                            timestamp: Date.now()
+                        });
+                    }
+                } finally {
+                    this.isSimulatingHardwareTrigger = false;
+                    if (!this.isEmergencyModalOpen()) {
+                        btnSimEsp32.disabled = false;
+                    }
                 }
             });
         }
     }
 
+    isEmergencyModalOpen() {
+        const modal = document.getElementById("modal-brgy-emergency-report");
+        return Boolean(this.isEmergencyModalActive || (modal && !modal.classList.contains("hidden")));
+    }
+
+    setEmergencyTriggerButtonsDisabled(disabled) {
+        const btnOpen = document.getElementById("btn-open-brgy-report-modal") || document.getElementById("btn-open-brgy-emergency-modal");
+        const btnSim = document.getElementById("btn-simulate-esp32-trigger");
+        [btnOpen, btnSim].forEach(btn => {
+            if (!btn) return;
+            btn.disabled = Boolean(disabled);
+            btn.style.opacity = disabled ? "0.55" : "";
+            btn.style.pointerEvents = disabled ? "none" : "";
+        });
+    }
+
     openBarangayEmergencyModal(triggerEvent) {
         const modal = document.getElementById("modal-brgy-emergency-report");
-        if (!modal) return;
+        if (!modal) return false;
+
+        // Hard anti-spam guard: never open a second modal or reset an already-open modal
+        if (this.isEmergencyModalOpen()) {
+            return false;
+        }
+
+        // Prevent accidental instant re-trigger right after clicking a button (400ms debounce)
+        const now = Date.now();
+        if (now - this.lastEmergencyModalActionTs < 400) {
+            return false;
+        }
+        this.lastEmergencyModalActionTs = now;
+        this.isEmergencyModalActive = true;
+        this.setEmergencyTriggerButtonsDisabled(true);
+
+        // Blur trigger button so Enter/Space keys inside the modal cannot re-fire the underlying button
+        if (document.activeElement && typeof document.activeElement.blur === "function") {
+            document.activeElement.blur();
+        }
 
         const brgy = (triggerEvent && triggerEvent.barangay) || (this.user && this.user.barangay) || 'Buneg';
         const devId = (triggerEvent && triggerEvent.device_id) || 'ESP32-GPIO16';
@@ -3604,24 +3656,65 @@ class CommandDashboard {
         modal.classList.remove("hidden");
         document.body.style.overflow = "hidden";
 
+        // Inform backend that the emergency modal is currently open so physical ESP32 presses won't spam
+        if (this.socket && this.socket.connected) {
+            this.socket.emit('barangay-emergency-modal-state', { open: true });
+        }
+
         // Acknowledge receipt of the button event to the backend (does NOT submit any report)
         if (triggerEvent && triggerEvent.id && !String(triggerEvent.id).startsWith('HW-SIM-')) {
             const token = this.getAuthToken();
             if (token) {
                 fetch(`/api/barangay/hardware-events/${encodeURIComponent(triggerEvent.id)}/acknowledge`, {
                     method: "POST",
-                    headers: { "Authorization": `Bearer ${token}` }
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${token}`
+                    },
+                    body: JSON.stringify({ status: "acknowledged" })
                 }).catch(() => {});
             }
         }
+        return true;
     }
 
-    closeBarangayEmergencyModal() {
+    closeBarangayEmergencyModal(options = {}) {
         const modal = document.getElementById("modal-brgy-emergency-report");
+        const wasOpen = this.isEmergencyModalOpen();
+        const eventIdToDismiss = this.activeHardwareEventId;
+
+        this.isEmergencyModalActive = false;
+        this.activeHardwareEventId = null;
+        this.lastEmergencyModalActionTs = Date.now();
+
         if (modal) {
             modal.classList.add("hidden");
         }
         document.body.style.overflow = "";
+        this.setEmergencyTriggerButtonsDisabled(false);
+
+        // Inform backend that the emergency modal is now closed
+        if (this.socket && this.socket.connected) {
+            this.socket.emit('barangay-emergency-modal-state', { open: false });
+        }
+
+        // If closed manually without submitting, dismiss active hardware event(s) on backend so it never re-opens
+        if (wasOpen && !options.submitted && this.user && this.user.type === 'barangay_admin') {
+            const token = this.getAuthToken();
+            if (token) {
+                const targetId = (eventIdToDismiss && !String(eventIdToDismiss).startsWith('HW-SIM-'))
+                    ? eventIdToDismiss
+                    : 'active';
+                fetch(`/api/barangay/hardware-events/${encodeURIComponent(targetId)}/acknowledge`, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${token}`
+                    },
+                    body: JSON.stringify({ status: "dismissed" })
+                }).catch(() => {});
+            }
+        }
     }
 
     switchEmergencyModalView(viewName) {
@@ -4190,8 +4283,15 @@ class CommandDashboard {
             return;
         }
 
-        // Prevent duplicate modals for the same hardware event ID
         const eventId = data.id || data.event_nonce || null;
+
+        // Hard anti-spam guard: if the modal is ALREADY open, ignore additional button presses completely
+        if (this.isEmergencyModalOpen()) {
+            if (eventId) this.handledHardwareEventIds.add(eventId);
+            return;
+        }
+
+        // Prevent duplicate modals for the same hardware event ID
         if (eventId && this.handledHardwareEventIds.has(eventId)) {
             return;
         }
@@ -4200,9 +4300,13 @@ class CommandDashboard {
             this.activeHardwareEventId = eventId;
         }
 
+        // Open the BARANGAY EMERGENCY REPORT modal (no automatic report submission or dispatch!)
+        const opened = this.openBarangayEmergencyModal(data);
+        if (!opened) return;
+
         this.playAlertSound();
 
-        // Update banner & dashboard state
+        // Update banner & dashboard state (without re-checking pending_event)
         const banner = document.getElementById("brgy-hw-trigger-banner");
         const subtext = document.getElementById("brgy-hw-trigger-subtext");
         if (banner) {
@@ -4213,9 +4317,7 @@ class CommandDashboard {
             subtext.textContent = `ESP32 Physical Button (${data.device_id || 'GPIO 16'}) pressed in Barangay ${trigBrgy || myBrgy} at ${timeStr}. Complete and manually submit the report in the modal.`;
         }
 
-        // Open the BARANGAY EMERGENCY REPORT modal (no automatic report submission or dispatch!)
-        this.openBarangayEmergencyModal(data);
-        this.loadBarangayDashboardState();
+        this.loadBarangayDashboardState({ checkPendingEvent: false });
     }
 
     createFloodZoneLeafletLayer(zone, targetMap) {
@@ -4458,7 +4560,7 @@ class CommandDashboard {
                 if (photoEl) photoEl.value = "";
                 this.activeHardwareEventId = null;
                 this.clearFloodDrawShape();
-                this.closeBarangayEmergencyModal();
+                this.closeBarangayEmergencyModal({ submitted: true });
 
                 if (data.floodReport) {
                     const idx = (this.flood_zones || []).findIndex(z => z.id === data.floodReport.id);
@@ -4467,7 +4569,7 @@ class CommandDashboard {
                 }
                 this.renderFloodZonesOnCommandMap();
                 this.renderFloodZonesOnDrawMap();
-                this.loadBarangayDashboardState();
+                this.loadBarangayDashboardState({ checkPendingEvent: false });
             } else {
                 alert("Failed to submit flood report: " + (data.error || "Unknown error"));
             }
@@ -4549,8 +4651,8 @@ class CommandDashboard {
                 if (photoEl) photoEl.value = "";
                 this.activeHardwareEventId = null;
                 this.clearAssistMapPin();
-                this.closeBarangayEmergencyModal();
-                this.loadBarangayDashboardState();
+                this.closeBarangayEmergencyModal({ submitted: true });
+                this.loadBarangayDashboardState({ checkPendingEvent: false });
             } else {
                 alert("Failed to submit assistance request: " + (data.error || "Unknown error"));
             }
@@ -4565,10 +4667,11 @@ class CommandDashboard {
         }
     }
 
-    async loadBarangayDashboardState() {
+    async loadBarangayDashboardState(options = {}) {
         if (!this.user || this.user.type !== 'barangay_admin') return;
         const token = this.getAuthToken();
         if (!token) return;
+        const checkPendingEvent = Boolean(options && options.checkPendingEvent);
 
         try {
             const res = await fetch("/api/barangay/dashboard-state", {
@@ -4591,8 +4694,14 @@ class CommandDashboard {
             this.renderBarangayHardwareEventHistory();
             this.renderBarangayCommunityNotifications();
 
-            // If there is an unacknowledged pending button event (e.g., pressed while dashboard was offline), open the modal now
-            if (data.pending_event && data.pending_event.id && !this.handledHardwareEventIds.has(data.pending_event.id)) {
+            // Only auto-open an offline-queued pending event on reconnect AND only if no modal is already open
+            if (
+                checkPendingEvent &&
+                !this.isEmergencyModalOpen() &&
+                data.pending_event &&
+                data.pending_event.id &&
+                !this.handledHardwareEventIds.has(data.pending_event.id)
+            ) {
                 this.handleHardwareButtonPressed(data.pending_event);
             }
         } catch (e) {

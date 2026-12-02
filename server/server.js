@@ -4974,6 +4974,56 @@ app.post('/api/hardware/heartbeat', async (req, res) => {
     }
 });
 
+// Track active open BARANGAY EMERGENCY REPORT modals per barangay to prevent duplicate/spam triggers
+const activeBarangayModalLocks = new Map(); // brgyKey -> Map(socketId -> openedAtMs)
+const ACTIVE_MODAL_LOCK_TTL_MS = 5 * 60 * 1000; // 5-minute safety auto-expiry
+
+function setBarangayModalLock(brgyKey, socketId, isOpen) {
+    if (!brgyKey || !socketId) return;
+    if (isOpen) {
+        if (!activeBarangayModalLocks.has(brgyKey)) {
+            activeBarangayModalLocks.set(brgyKey, new Map());
+        }
+        activeBarangayModalLocks.get(brgyKey).set(socketId, Date.now());
+    } else {
+        const sockMap = activeBarangayModalLocks.get(brgyKey);
+        if (sockMap) {
+            sockMap.delete(socketId);
+            if (sockMap.size === 0) activeBarangayModalLocks.delete(brgyKey);
+        }
+    }
+}
+
+function clearAllBarangayModalLocks(brgyKey) {
+    if (!brgyKey) return;
+    activeBarangayModalLocks.delete(brgyKey);
+}
+
+function releaseSocketModalLocks(socketId) {
+    if (!socketId) return;
+    for (const [brgyKey, sockMap] of activeBarangayModalLocks.entries()) {
+        sockMap.delete(socketId);
+        if (sockMap.size === 0) activeBarangayModalLocks.delete(brgyKey);
+    }
+}
+
+function hasActiveBarangayModalLock(brgyKey) {
+    if (!brgyKey) return false;
+    const sockMap = activeBarangayModalLocks.get(brgyKey);
+    if (!sockMap || sockMap.size === 0) return false;
+    const now = Date.now();
+    for (const [sid, openedAt] of sockMap.entries()) {
+        if ((now - openedAt) > ACTIVE_MODAL_LOCK_TTL_MS || !io.sockets.sockets.has(sid)) {
+            sockMap.delete(sid);
+        }
+    }
+    if (sockMap.size === 0) {
+        activeBarangayModalLocks.delete(brgyKey);
+        return false;
+    }
+    return true;
+}
+
 // 1b. ESP32 Physical Push Button Trigger Endpoint (Opens Modal ONLY — No Auto Report/Alert/Dispatch)
 app.post('/api/hardware/trigger', async (req, res) => {
     try {
@@ -4985,12 +5035,13 @@ app.post('/api/hardware/trigger', async (req, res) => {
 
         const ts = Date.now();
         const resolvedBarangay = auth.device.barangay;
-        const brgyRoom = `barangay:${normalizeBrgyKey(resolvedBarangay)}`;
+        const brgyKey = normalizeBrgyKey(resolvedBarangay);
+        const brgyRoom = `barangay:${brgyKey}`;
 
         const state = await getDBState();
         const existingEvents = state.hardware_button_events || [];
 
-        // Deduplicate by event_nonce OR rapid hold/bounce within 1500ms for the same device
+        // 1) Deduplicate by event_nonce OR rapid hold/bounce within 1500ms for the same device
         const duplicateEvent = existingEvents.find(ev => {
             if (event_nonce && ev.event_nonce && ev.event_nonce === event_nonce) return true;
             if (ev.device_id === device_id && (ts - Number(ev.created_at || 0)) < 1500) return true;
@@ -5002,10 +5053,34 @@ app.post('/api/hardware/trigger', async (req, res) => {
                 success: true,
                 duplicate: true,
                 deduplicated: true,
+                modal_already_open: false,
                 message: `Duplicate/held press ignored for Barangay ${resolvedBarangay}`,
                 barangay: resolvedBarangay,
                 event: duplicateEvent,
                 trigger: duplicateEvent
+            });
+        }
+
+        // 2) Anti-spam lock: If the Barangay Emergency Report modal is ALREADY open OR an active button event
+        //    is still awaiting action ('pending', 'delivered', or 'acknowledged' within TTL), ignore repeated presses.
+        const modalLockedBySocket = hasActiveBarangayModalLock(brgyKey);
+        const activeOpenEvent = existingEvents.find(ev => {
+            if (normalizeBrgyKey(ev.barangay) !== brgyKey) return false;
+            const st = String(ev.status || '').toLowerCase();
+            if (!['pending', 'delivered', 'acknowledged'].includes(st)) return false;
+            return (ts - Number(ev.created_at || 0)) < ACTIVE_MODAL_LOCK_TTL_MS;
+        });
+
+        if (modalLockedBySocket || activeOpenEvent) {
+            return res.status(200).json({
+                success: true,
+                duplicate: true,
+                deduplicated: true,
+                modal_already_open: true,
+                message: `Emergency modal is already open/active for Barangay ${resolvedBarangay}. Additional press ignored to prevent spam.`,
+                barangay: resolvedBarangay,
+                event: activeOpenEvent || null,
+                trigger: activeOpenEvent || null
             });
         }
 
@@ -5088,7 +5163,41 @@ app.post('/api/barangay/hardware-events/:id/acknowledge', verifyAdminMiddleware(
         const eventId = req.params.id;
         const actionStatus = req.body.status === 'dismissed' ? 'dismissed' : 'acknowledged';
         const userBrgyKey = normalizeBrgyKey(req.admin.barangay);
+        const officialName = req.admin.name || 'Barangay Official';
         const ts = Date.now();
+
+        if (actionStatus === 'dismissed') {
+            clearAllBarangayModalLocks(userBrgyKey);
+        }
+
+        if (eventId === 'active') {
+            // Clear any open/unclosed hardware events for this barangay when the modal is closed
+            if (useMySQL && pool) {
+                const [rows] = await pool.query(
+                    "SELECT id, barangay FROM hardware_button_events WHERE status IN ('pending', 'delivered', 'acknowledged')"
+                );
+                const matchingIds = rows.filter(r => normalizeBrgyKey(r.barangay) === userBrgyKey).map(r => r.id);
+                if (matchingIds.length > 0) {
+                    await pool.query(
+                        `UPDATE hardware_button_events SET status = ?, acknowledged_by = ?, updated_at = ? WHERE id IN (${matchingIds.map(() => '?').join(',')})`,
+                        [actionStatus, officialName, ts, ...matchingIds]
+                    );
+                }
+            } else {
+                const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
+                let changed = false;
+                (db.hardware_button_events || []).forEach(ev => {
+                    if (normalizeBrgyKey(ev.barangay) === userBrgyKey && ['pending', 'delivered', 'acknowledged'].includes(String(ev.status || '').toLowerCase())) {
+                        ev.status = actionStatus;
+                        ev.acknowledged_by = officialName;
+                        ev.updated_at = ts;
+                        changed = true;
+                    }
+                });
+                if (changed) fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
+            }
+            return res.json({ success: true, id: 'active', status: actionStatus });
+        }
 
         if (useMySQL && pool) {
             const [rows] = await pool.query("SELECT * FROM hardware_button_events WHERE id = ?", [eventId]);
@@ -5098,8 +5207,22 @@ app.post('/api/barangay/hardware-events/:id/acknowledge', verifyAdminMiddleware(
             }
             await pool.query(
                 "UPDATE hardware_button_events SET status = ?, acknowledged_by = ?, updated_at = ? WHERE id = ?",
-                [actionStatus, req.admin.name || 'Barangay Official', ts, eventId]
+                [actionStatus, officialName, ts, eventId]
             );
+            if (actionStatus === 'dismissed') {
+                // Also dismiss any other stale open events for this barangay so no queued spam modals can pop up later
+                const [staleRows] = await pool.query(
+                    "SELECT id, barangay FROM hardware_button_events WHERE status IN ('pending', 'delivered', 'acknowledged') AND id != ?",
+                    [eventId]
+                );
+                const staleIds = staleRows.filter(r => normalizeBrgyKey(r.barangay) === userBrgyKey).map(r => r.id);
+                if (staleIds.length > 0) {
+                    await pool.query(
+                        `UPDATE hardware_button_events SET status = 'dismissed', acknowledged_by = ?, updated_at = ? WHERE id IN (${staleIds.map(() => '?').join(',')})`,
+                        [officialName, ts, ...staleIds]
+                    );
+                }
+            }
         } else {
             const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
             const ev = (db.hardware_button_events || []).find(e => e.id === eventId);
@@ -5108,8 +5231,17 @@ app.post('/api/barangay/hardware-events/:id/acknowledge', verifyAdminMiddleware(
                 return res.status(403).json({ success: false, error: "Access denied to another barangay's button event." });
             }
             ev.status = actionStatus;
-            ev.acknowledged_by = req.admin.name || 'Barangay Official';
+            ev.acknowledged_by = officialName;
             ev.updated_at = ts;
+            if (actionStatus === 'dismissed') {
+                (db.hardware_button_events || []).forEach(other => {
+                    if (other.id !== eventId && normalizeBrgyKey(other.barangay) === userBrgyKey && ['pending', 'delivered', 'acknowledged'].includes(String(other.status || '').toLowerCase())) {
+                        other.status = 'dismissed';
+                        other.acknowledged_by = officialName;
+                        other.updated_at = ts;
+                    }
+                });
+            }
             fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
         }
 
@@ -5155,21 +5287,36 @@ app.get('/api/barangay/dashboard-state', verifyAdminMiddleware(['barangay_admin'
         const isOnline = Boolean(primaryDevice.last_connection && (now - Number(primaryDevice.last_connection)) < 90000);
 
         const buttonEvents = (state.hardware_button_events || []).filter(e => !targetKey || normalizeBrgyKey(e.barangay) === targetKey);
-        const pendingEvent = buttonEvents.find(e => e.status === 'pending' || e.status === 'delivered') || null;
+        // ONLY return truly offline-queued 'pending' events (NEVER re-return already 'delivered' or 'acknowledged' events!)
+        const isModalCurrentlyOpen = hasActiveBarangayModalLock(targetKey);
+        const pendingEvent = (!isModalCurrentlyOpen && req.admin.type === 'barangay_admin')
+            ? (buttonEvents.find(e => e.status === 'pending') || null)
+            : null;
 
-        // If a pending offline event is being delivered via reconnect fetch, mark it delivered
+        // If a pending offline event is being delivered via reconnect fetch, mark it delivered (and dismiss any older duplicate pending ones)
         if (pendingEvent && pendingEvent.status === 'pending' && req.admin.type === 'barangay_admin') {
             pendingEvent.status = 'delivered';
             if (useMySQL && pool) {
                 await pool.query("UPDATE hardware_button_events SET status = 'delivered', updated_at = ? WHERE id = ?", [now, pendingEvent.id]);
+                const olderPendingIds = buttonEvents.filter(e => e.status === 'pending' && e.id !== pendingEvent.id).map(e => e.id);
+                if (olderPendingIds.length > 0) {
+                    await pool.query(
+                        `UPDATE hardware_button_events SET status = 'dismissed', updated_at = ? WHERE id IN (${olderPendingIds.map(() => '?').join(',')})`,
+                        [now, ...olderPendingIds]
+                    );
+                }
             } else {
                 const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
-                const ev = (db.hardware_button_events || []).find(x => x.id === pendingEvent.id);
-                if (ev) {
-                    ev.status = 'delivered';
-                    ev.updated_at = now;
-                    fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
-                }
+                (db.hardware_button_events || []).forEach(x => {
+                    if (x.id === pendingEvent.id) {
+                        x.status = 'delivered';
+                        x.updated_at = now;
+                    } else if (normalizeBrgyKey(x.barangay) === targetKey && x.status === 'pending') {
+                        x.status = 'dismissed';
+                        x.updated_at = now;
+                    }
+                });
+                fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
             }
         }
 
@@ -5432,23 +5579,42 @@ async function handleCreateBarangayFloodReport(req, res) {
                     [officialName, floodId, ts, trigger_event_id]
                 );
             }
+            // Clear any remaining open/delivered/acknowledged events for this barangay so modal cannot re-open
+            const [openEvRows] = await pool.query(
+                "SELECT id, barangay FROM hardware_button_events WHERE status IN ('pending', 'delivered', 'acknowledged')"
+            );
+            const openEvIds = openEvRows.filter(r => normalizeBrgyKey(r.barangay) === normalizeBrgyKey(resolvedBarangay)).map(r => r.id);
+            if (openEvIds.length > 0) {
+                await pool.query(
+                    `UPDATE hardware_button_events SET status = 'dismissed', acknowledged_by = ?, updated_at = ? WHERE id IN (${openEvIds.map(() => '?').join(',')})`,
+                    [officialName, ts, ...openEvIds]
+                );
+            }
         } else {
             const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
             if (!db.flood_zones) db.flood_zones = [];
             db.flood_zones.unshift(savedFloodZone);
             if (!db.barangay_notifications) db.barangay_notifications = [];
             db.barangay_notifications.unshift(autoNotification);
-            if (trigger_event_id && Array.isArray(db.hardware_button_events)) {
-                const ev = db.hardware_button_events.find(e => e.id === trigger_event_id);
-                if (ev) {
-                    ev.status = 'submitted';
-                    ev.acknowledged_by = officialName;
-                    ev.report_id = floodId;
-                    ev.updated_at = ts;
-                }
+            if (Array.isArray(db.hardware_button_events)) {
+                const brgyKeyNorm = normalizeBrgyKey(resolvedBarangay);
+                db.hardware_button_events.forEach(ev => {
+                    if (trigger_event_id && ev.id === trigger_event_id) {
+                        ev.status = 'submitted';
+                        ev.acknowledged_by = officialName;
+                        ev.report_id = floodId;
+                        ev.updated_at = ts;
+                    } else if (normalizeBrgyKey(ev.barangay) === brgyKeyNorm && ['pending', 'delivered', 'acknowledged'].includes(String(ev.status || '').toLowerCase())) {
+                        ev.status = 'dismissed';
+                        ev.acknowledged_by = officialName;
+                        ev.updated_at = ts;
+                    }
+                });
             }
             fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
         }
+
+        clearAllBarangayModalLocks(normalizeBrgyKey(resolvedBarangay));
 
         const dbState = await getDBState();
         const brgyRoom = `barangay:${normalizeBrgyKey(resolvedBarangay)}`;
@@ -5609,21 +5775,39 @@ app.post('/api/barangay/assistance-requests', verifyAdminMiddleware(['barangay_a
                     [officialName, reqId, ts, trigger_event_id]
                 );
             }
+            const [openEvRows] = await pool.query(
+                "SELECT id, barangay FROM hardware_button_events WHERE status IN ('pending', 'delivered', 'acknowledged')"
+            );
+            const openEvIds = openEvRows.filter(r => normalizeBrgyKey(r.barangay) === normalizeBrgyKey(resolvedBarangay)).map(r => r.id);
+            if (openEvIds.length > 0) {
+                await pool.query(
+                    `UPDATE hardware_button_events SET status = 'dismissed', acknowledged_by = ?, updated_at = ? WHERE id IN (${openEvIds.map(() => '?').join(',')})`,
+                    [officialName, ts, ...openEvIds]
+                );
+            }
         } else {
             const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
             if (!db.barangay_assistance_requests) db.barangay_assistance_requests = [];
             db.barangay_assistance_requests.unshift(assistanceRecord);
-            if (trigger_event_id && Array.isArray(db.hardware_button_events)) {
-                const ev = db.hardware_button_events.find(e => e.id === trigger_event_id);
-                if (ev) {
-                    ev.status = 'submitted';
-                    ev.acknowledged_by = officialName;
-                    ev.report_id = reqId;
-                    ev.updated_at = ts;
-                }
+            if (Array.isArray(db.hardware_button_events)) {
+                const brgyKeyNorm = normalizeBrgyKey(resolvedBarangay);
+                db.hardware_button_events.forEach(ev => {
+                    if (trigger_event_id && ev.id === trigger_event_id) {
+                        ev.status = 'submitted';
+                        ev.acknowledged_by = officialName;
+                        ev.report_id = reqId;
+                        ev.updated_at = ts;
+                    } else if (normalizeBrgyKey(ev.barangay) === brgyKeyNorm && ['pending', 'delivered', 'acknowledged'].includes(String(ev.status || '').toLowerCase())) {
+                        ev.status = 'dismissed';
+                        ev.acknowledged_by = officialName;
+                        ev.updated_at = ts;
+                    }
+                });
             }
             fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
         }
+
+        clearAllBarangayModalLocks(normalizeBrgyKey(resolvedBarangay));
 
         const dbState = await getDBState();
         io.emit('barangay-assistance-request', assistanceRecord);
@@ -6494,27 +6678,41 @@ io.on('connection', async (socket) => {
                 const brgyRoom = `barangay:${brgyKey}`;
                 socket.join(brgyRoom);
 
-                // Deliver any queued offline button events for this barangay
-                const state = await getDBState();
-                const pendingEv = (state.hardware_button_events || []).find(
-                    e => normalizeBrgyKey(e.barangay) === brgyKey && e.status === 'pending'
-                );
-                if (pendingEv) {
-                    const now = Date.now();
-                    pendingEv.status = 'delivered';
-                    pendingEv.updated_at = now;
-                    if (useMySQL && pool) {
-                        await pool.query("UPDATE hardware_button_events SET status = 'delivered', updated_at = ? WHERE id = ?", [now, pendingEv.id]);
-                    } else {
-                        const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
-                        const ev = (db.hardware_button_events || []).find(x => x.id === pendingEv.id);
-                        if (ev) {
-                            ev.status = 'delivered';
-                            ev.updated_at = now;
+                // Deliver at most ONE queued offline button event for this barangay (only if modal is not already open)
+                if (!hasActiveBarangayModalLock(brgyKey)) {
+                    const state = await getDBState();
+                    const pendingList = (state.hardware_button_events || []).filter(
+                        e => normalizeBrgyKey(e.barangay) === brgyKey && e.status === 'pending'
+                    );
+                    const pendingEv = pendingList[0] || null;
+                    if (pendingEv) {
+                        const now = Date.now();
+                        pendingEv.status = 'delivered';
+                        pendingEv.updated_at = now;
+                        if (useMySQL && pool) {
+                            await pool.query("UPDATE hardware_button_events SET status = 'delivered', updated_at = ? WHERE id = ?", [now, pendingEv.id]);
+                            const olderIds = pendingList.slice(1).map(x => x.id);
+                            if (olderIds.length > 0) {
+                                await pool.query(
+                                    `UPDATE hardware_button_events SET status = 'dismissed', updated_at = ? WHERE id IN (${olderIds.map(() => '?').join(',')})`,
+                                    [now, ...olderIds]
+                                );
+                            }
+                        } else {
+                            const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
+                            (db.hardware_button_events || []).forEach(x => {
+                                if (x.id === pendingEv.id) {
+                                    x.status = 'delivered';
+                                    x.updated_at = now;
+                                } else if (normalizeBrgyKey(x.barangay) === brgyKey && x.status === 'pending') {
+                                    x.status = 'dismissed';
+                                    x.updated_at = now;
+                                }
+                            });
                             fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
                         }
+                        socket.emit('barangay-hardware-button-pressed', pendingEv);
                     }
-                    socket.emit('barangay-hardware-button-pressed', pendingEv);
                 }
             }
 
@@ -6526,6 +6724,14 @@ io.on('connection', async (socket) => {
                 callback({ success: false, error: err.message });
             }
         }
+    });
+
+    // Track Barangay Emergency Report modal open/closed state to block spam hardware triggers while modal is open
+    socket.on('barangay-emergency-modal-state', (payload) => {
+        if (!socket.adminUser || socket.adminUser.type !== 'barangay_admin' || !socket.adminUser.barangay) return;
+        const brgyKey = normalizeBrgyKey(socket.adminUser.barangay);
+        const isOpen = Boolean(payload && payload.open);
+        setBarangayModalLock(brgyKey, socket.id, isOpen);
     });
 
     socket.on('register-citizen-barangay', (payload) => {
@@ -6930,6 +7136,7 @@ io.on('connection', async (socket) => {
 
 
     socket.on('disconnect', () => {
+        releaseSocketModalLocks(socket.id);
         console.log(`WebSocket Client Disconnected: ${socket.id}`);
     });
 });
