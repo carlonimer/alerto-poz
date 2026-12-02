@@ -9,6 +9,12 @@ module.exports = function(app, getDBState, pool, useMySQL) {
         return d.startsWith('[BARANGAY FLOOD ALERT') || d.startsWith('[BARANGAY FLOOD REPORT');
     };
 
+    const isBarangayAssistanceIncident = (i) => {
+        const d = String((i && i.details) || '').trim().toUpperCase();
+        const phone = String((i && i.reporterPhone) || '').trim().toUpperCase();
+        return d.startsWith('[BARANGAY ASSISTANCE REQUEST') || phone.startsWith('ALERTO-BRGY-') || phone.startsWith('ALERTO-DEMO-');
+    };
+
     const filterIncidents = (incidents, assigned_agency, barangay = null) => {
         return (incidents || []).filter(i => {
             if (isBarangayFloodPolygonRecord(i)) return false;
@@ -23,7 +29,7 @@ module.exports = function(app, getDBState, pool, useMySQL) {
             if (barangay || assigned_agency === 'Barangay') {
                 const incBrgy = normalizeBrgy(i.barangay);
                 const targetBrgy = normalizeBrgy(barangay);
-                return (agency === 'Barangay' || cat === 'barangay') && Boolean(incBrgy) && incBrgy === targetBrgy;
+                return (agency === 'Barangay' || cat === 'barangay' || isBarangayAssistanceIncident(i)) && Boolean(incBrgy) && incBrgy === targetBrgy;
             }
             if (assigned_agency === 'MDRRMO') {
                 return agency === 'MDRRMO' || agency === 'Barangay';

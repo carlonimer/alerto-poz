@@ -186,6 +186,7 @@ class CommandDashboard {
         window.dashDeleteRescueVehicle = (id) => this.deleteRescueVehicle(id);
         window.dashOpenAssignRescueVehicle = (id) => this.openAssignRescueVehicleModal(id);
         window.dashReturnRescueVehicle = (id) => this.returnRescueVehicle(id);
+        window.dashOpenIncidentChat = (id) => this.openIncidentChat(id);
 
         // Weather Status Control bindings
         const btnRefreshWeather = document.getElementById("btn-refresh-weather");
@@ -549,6 +550,12 @@ class CommandDashboard {
         return d.startsWith('[BARANGAY FLOOD ALERT') || d.startsWith('[BARANGAY FLOOD REPORT');
     }
 
+    isBarangayAssistanceIncident(inc) {
+        const d = String((inc && inc.details) || '').trim().toUpperCase();
+        const phone = String((inc && inc.reporterPhone) || '').trim().toUpperCase();
+        return d.startsWith('[BARANGAY ASSISTANCE REQUEST') || phone.startsWith('ALERTO-BRGY-') || phone.startsWith('ALERTO-DEMO-');
+    }
+
     filterIncidents(incidentsList) {
         const cleaned = (incidentsList || []).filter(inc => !this.isBarangayFloodIncidentRecord(inc));
         if (!this.user || !this.user.type) return cleaned;
@@ -571,7 +578,7 @@ class CommandDashboard {
             if (role === 'pnp_admin') return agency === 'PNP';
             if (role === 'barangay_admin') {
                 const incBrgy = normalizeBrgy(inc.barangay);
-                return (agency === 'Barangay' || cat === 'barangay') && Boolean(incBrgy) && incBrgy === brgy;
+                return (agency === 'Barangay' || cat === 'barangay' || this.isBarangayAssistanceIncident(inc)) && Boolean(incBrgy) && incBrgy === brgy;
             }
             if (role === 'mdrrmo_admin') return agency === 'MDRRMO' || agency === 'Barangay';
             
@@ -668,7 +675,9 @@ class CommandDashboard {
         });
 
         this.socket.on('chat-message-receive', (msg) => {
-            if (this.selectedIncident && String(this.selectedIncident.id) === String(msg.incident_id)) {
+            if (!msg || !msg.incident_id) return;
+            const isSelected = this.selectedIncident && String(this.selectedIncident.id) === String(msg.incident_id);
+            if (isSelected) {
                 if (!this.seenMessageIds) this.seenMessageIds = new Set();
                 const idKey = msg.id ? String(msg.id) : null;
                 const clientKey = msg.client_message_id ? String(msg.client_message_id) : null;
@@ -681,6 +690,13 @@ class CommandDashboard {
                 if (feed) {
                     feed.insertAdjacentHTML('beforeend', this.buildMessageHtml(msg));
                     feed.scrollTo({ top: feed.scrollHeight, behavior: 'smooth' });
+                }
+            } else {
+                // Notify Barangay Admin or MDRRMO when the other party replies on a visible incident while chat isn't open
+                const targetInc = (this.incidents || []).find(i => String(i.id) === String(msg.incident_id));
+                if (targetInc && !this.isMessageFromCurrentViewer(msg)) {
+                    this.playAlertSound();
+                    this.showIncomingChatToast(msg, targetInc);
                 }
             }
         });
@@ -1238,6 +1254,7 @@ class CommandDashboard {
                       <button type="button" class="btn btn-primary" style="padding:6px 10px; font-size:11px;" onclick="window.dashUpdateAssistanceRequest('${req.id}')">
                         <i class="fa-solid fa-floppy-disk"></i> Update Status / Assign
                       </button>
+                      ${req.incident_id ? `<button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:11px; background:#eff6ff; color:#1d4ed8; border-color:#93c5fd; font-weight:700;" onclick="window.dashOpenIncidentChat('${req.incident_id}')"><i class="fa-solid fa-comments"></i> Chat with Brgy. ${req.barangay}</button>` : ''}
                       <button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:11px;" onclick="window.dashPrefillBrgyNotif('${req.barangay}', 'MDRRMO Update para sa Brgy. ${req.barangay}: Natanggap na ang inyong kahilingan (${req.assistance_type || 'Assistance'}).')">
                         <i class="fa-solid fa-bullhorn"></i> Notify Barangay
                       </button>
@@ -1571,8 +1588,63 @@ class CommandDashboard {
         });
     }
 
+    async openIncidentChat(incidentId) {
+        if (!incidentId) return;
+        let inc = (this.incidents || []).find(i => String(i.id) === String(incidentId));
+        if (!inc) {
+            await this.fetchAdminIncidents();
+            inc = (this.incidents || []).find(i => String(i.id) === String(incidentId))
+                || (this.allIncidents || []).find(i => String(i.id) === String(incidentId));
+            if (inc && !(this.incidents || []).some(i => String(i.id) === String(inc.id))) {
+                this.incidents.unshift(inc);
+            }
+        }
+        if (!inc) {
+            alert("Could not locate linked incident for chat yet. Please refresh and try again.");
+            return;
+        }
+        this.selectIncidentForDispatch(inc.id);
+        setTimeout(() => {
+            const input = document.getElementById("admin-chat-input");
+            if (input) input.focus();
+            const feed = document.getElementById("dispatcher-chat-feed");
+            if (feed) feed.scrollTop = feed.scrollHeight;
+        }, 250);
+    }
+
+    showIncomingChatToast(msg, inc) {
+        let toast = document.getElementById("admin-incoming-chat-toast");
+        if (!toast) {
+            toast = document.createElement("div");
+            toast.id = "admin-incoming-chat-toast";
+            toast.style.cssText = "position:fixed; bottom:24px; right:24px; z-index:10060; max-width:360px; background:#0f172a; color:#ffffff; padding:14px 16px; border-radius:14px; box-shadow:0 12px 30px rgba(15,23,42,0.35); border-left:4px solid #3b82f6; display:flex; flex-direction:column; gap:8px; font-family:inherit;";
+            document.body.appendChild(toast);
+        }
+        const senderLabel = this.getChatSenderDisplayLabel(msg, inc);
+        const preview = msg.message_content
+            ? msg.message_content.slice(0, 90)
+            : (msg.media_url ? "Sent a media attachment" : "New message");
+        toast.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <strong style="font-size:13px; color:#60a5fa;"><i class="fa-solid fa-comments"></i> ${senderLabel}</strong>
+                <button type="button" onclick="this.closest('#admin-incoming-chat-toast').remove()" style="background:none; border:none; color:#94a3b8; cursor:pointer; font-size:14px;">&times;</button>
+            </div>
+            <div style="font-size:12px; color:#e2e8f0; line-height:1.4;">${preview.replace(/</g, '&lt;')}</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:2px;">
+                <span style="font-size:10px; color:#94a3b8; font-family:monospace;">${inc.id}</span>
+                <button type="button" onclick="window.dashOpenIncidentChat('${inc.id}'); this.closest('#admin-incoming-chat-toast').remove();" style="background:#2563eb; color:white; border:none; padding:6px 12px; border-radius:8px; font-size:11px; font-weight:700; cursor:pointer;">
+                    <i class="fa-solid fa-reply"></i> Open Chat
+                </button>
+            </div>
+        `;
+        clearTimeout(this._chatToastTimer);
+        this._chatToastTimer = setTimeout(() => {
+            if (toast && toast.parentNode) toast.remove();
+        }, 9000);
+    }
+
     selectIncidentForDispatch(id) {
-        const inc = this.incidents.find(i => i.id === id);
+        const inc = this.incidents.find(i => i.id === id) || (this.allIncidents || []).find(i => i.id === id);
         if (!inc) return;
 
         this.selectedIncident = inc;
@@ -1622,6 +1694,7 @@ class CommandDashboard {
 
             const statusClass = (inc.status || 'pending').toLowerCase();
             const isPending = statusClass === 'pending' || statusClass === 'new';
+            const isAssistReq = this.isBarangayAssistanceIncident(inc);
 
             detailsContainer.innerHTML = `
                 <div class="incident-summary-card" style="padding: 12px; font-size: 13px;">
@@ -1631,14 +1704,14 @@ class CommandDashboard {
                     </div>
                     <div class="summary-row" style="margin-bottom: 6px;">
                         <span class="summary-label" style="font-weight: 600;">Category:</span>
-                        <span class="badge" style="background: #059669; color: white; padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px;">BARANGAY</span>
+                        <span class="badge" style="background: ${isAssistReq ? '#dc2626' : '#059669'}; color: white; padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px;">${isAssistReq ? 'MDRRMO ASSISTANCE' : 'BARANGAY'}</span>
                     </div>
                     <div class="summary-row" style="margin-bottom: 6px;">
                         <span class="summary-label" style="font-weight: 600;">Status:</span>
                         <span class="pills-badge badge-${statusClass}" style="font-weight: 700; text-transform: uppercase;">${inc.status || 'pending'}</span>
                     </div>
                     <div class="summary-row" style="margin-bottom: 6px;">
-                        <span class="summary-label" style="font-weight: 600;">Resident / User:</span>
+                        <span class="summary-label" style="font-weight: 600;">${isAssistReq ? 'Requested By:' : 'Resident / User:'}</span>
                         <span class="summary-val" style="font-weight: 600;">${inc.reporter || 'Unknown'} ${inc.reporterPhone ? `<span style="color:var(--text-muted); font-weight: 400; font-size: 12px;">(${inc.reporterPhone})</span>` : ''}</span>
                     </div>
                     <div class="summary-row" style="margin-bottom: 6px;">
@@ -1662,7 +1735,11 @@ class CommandDashboard {
                         <span class="summary-label" style="font-weight: 600; display: block; margin-bottom: 4px;">Attachments:</span>
                         ${attachmentsHtml}
                     </div>
-                    ${isPending ? `
+                    ${isAssistReq ? `
+                    <div style="margin-top: 8px; padding: 7px 10px; background: #eff6ff; border: 1px solid #93c5fd; border-radius: 6px; color: #1e40af; font-size: 11px; font-weight: 600; text-align: center;">
+                        <i class="fa-solid fa-comments"></i> Live coordination with MDRRMO Command Center — use Direct Chat below
+                    </div>
+                    ` : (isPending ? `
                     <div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-color);">
                         <button id="btn-brgy-ack-action" class="btn btn-warning btn-block" style="padding: 7px 12px; font-weight: 600; font-size: 12px; display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; cursor: pointer;" onclick="window.commandDashboard.acknowledgeIncident('${inc.id}')">
                             <i class="fa-solid fa-check-double"></i> Acknowledge Report
@@ -1672,7 +1749,7 @@ class CommandDashboard {
                     <div style="margin-top: 8px; padding: 5px 8px; background: #ecfdf5; border: 1px solid #10b981; border-radius: 6px; color: #065f46; font-size: 11px; font-weight: 600; text-align: center;">
                         <i class="fa-solid fa-circle-check"></i> Report Acknowledged by Barangay
                     </div>
-                    ` : '')}
+                    ` : ''))}
                 </div>
             `;
             detailsContainer.style.maxHeight = "380px";
@@ -1800,21 +1877,67 @@ class CommandDashboard {
         </div>`;
     }
 
+    isMessageFromCurrentViewer(msg) {
+        if (!msg) return false;
+        const roleStr = String(msg.sender_role || '').trim();
+        const roleLower = roleStr.toLowerCase();
+        const isMsgFromCitizen = roleLower === 'citizen app' || roleLower === 'citizen' || !roleStr;
+        const viewerIsBrgy = Boolean(this.user && this.user.type === 'barangay_admin');
+        if (isMsgFromCitizen) {
+            // Auto-seeded initial message on Barangay Assistance Requests originates from the Barangay
+            if (viewerIsBrgy && this.selectedIncident && this.isBarangayAssistanceIncident(this.selectedIncident)) {
+                return true;
+            }
+            return false;
+        }
+        const isMsgFromBarangay = roleLower.startsWith('barangay') || roleLower.startsWith('brgy');
+        if (viewerIsBrgy) {
+            return isMsgFromBarangay;
+        }
+        return !isMsgFromBarangay;
+    }
+
+    getChatSenderDisplayLabel(msg, inc = null) {
+        const roleStr = String((msg && msg.sender_role) || '').trim();
+        const roleLower = roleStr.toLowerCase();
+        const targetInc = inc || this.selectedIncident;
+        if (roleLower === 'citizen app' || roleLower === 'citizen' || !roleStr) {
+            if (targetInc && this.isBarangayAssistanceIncident(targetInc)) {
+                return targetInc.barangay ? `Barangay ${targetInc.barangay}` : (targetInc.reporter || 'Barangay Official');
+            }
+            return (targetInc && targetInc.reporter) ? targetInc.reporter.split(' ')[0] : 'Citizen';
+        }
+        if (roleLower === 'command center') {
+            return 'MDRRMO Command Center';
+        }
+        return roleStr;
+    }
+
     buildMessageHtml(msg) {
         if (!msg) return '';
-        const isCitizen = msg.sender_role === 'Citizen App';
-        const isAdmin = !isCitizen;
-        const bubbleClass = isCitizen ? 'chat-incoming' : 'chat-outgoing';
-        
-        const avatarHtml = isCitizen
-            ? this.getAvatarHtml(msg.sender_profile_image || (this.selectedIncident ? this.selectedIncident.profile_image : null), msg.sender_gender || (this.selectedIncident ? this.selectedIncident.gender : null), 32)
-            : '';
+        const roleStr = String(msg.sender_role || '').trim();
+        const roleLower = roleStr.toLowerCase();
+        const isMsgFromCitizen = roleLower === 'citizen app' || roleLower === 'citizen' || !roleStr;
+        const isMsgFromBarangay = roleLower.startsWith('barangay') || roleLower.startsWith('brgy');
+        const isOutgoing = this.isMessageFromCurrentViewer(msg);
+        const bubbleClass = isOutgoing ? 'chat-outgoing' : 'chat-incoming';
+
+        let avatarHtml = '';
+        if (!isOutgoing) {
+            if (isMsgFromCitizen) {
+                avatarHtml = this.getAvatarHtml(msg.sender_profile_image || (this.selectedIncident ? this.selectedIncident.profile_image : null), msg.sender_gender || (this.selectedIncident ? this.selectedIncident.gender : null), 32);
+            } else if (isMsgFromBarangay) {
+                avatarHtml = `<div style="width: 32px; height: 32px; border-radius: 50%; background: #059669; color: #fff; display: flex; justify-content: center; align-items: center; font-size: 14px; flex-shrink: 0; box-shadow: 0 2px 5px rgba(0,0,0,0.12);" title="${roleStr}"><i class="fa-solid fa-landmark"></i></div>`;
+            } else {
+                avatarHtml = `<div style="width: 32px; height: 32px; border-radius: 50%; background: #dc2626; color: #fff; display: flex; justify-content: center; align-items: center; font-size: 14px; flex-shrink: 0; box-shadow: 0 2px 5px rgba(0,0,0,0.12);" title="MDRRMO Command Center"><i class="fa-solid fa-shield-halved"></i></div>`;
+            }
+        }
 
         let tsHtml = '';
         if (msg.timestamp) {
             const d = new Date(Number(msg.timestamp));
             if (!isNaN(d.getTime())) {
-                tsHtml = `<div style="font-size: 10px; opacity: 0.75; text-align: ${isAdmin ? 'right' : 'left'}; margin-top: 6px;">${d.toLocaleDateString('en-US', {month: 'short', day: '2-digit', year: 'numeric'})} &bull; ${d.toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit'})}</div>`;
+                tsHtml = `<div style="font-size: 10px; opacity: 0.75; text-align: ${isOutgoing ? 'right' : 'left'}; margin-top: 6px;">${d.toLocaleDateString('en-US', {month: 'short', day: '2-digit', year: 'numeric'})} &bull; ${d.toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit'})}</div>`;
             }
         }
 
@@ -1844,22 +1967,21 @@ class CommandDashboard {
         }
 
         const bubbleHtml = `<div class="chat-bubble ${bubbleClass}" style="${(!contentHtml && mediaHtml) ? 'background: transparent; padding: 0; box-shadow: none;' : ''}">${mediaHtml}${contentHtml}${tsHtml}</div>`;
+        const senderLabel = this.getChatSenderDisplayLabel(msg);
 
-        if (isAdmin) {
-            const adminRole = msg.sender_role || 'Command Center';
+        if (isOutgoing) {
             return `
                 <div class="chat-message-row" style="display: flex; flex-direction: column; align-items: flex-end; align-self: flex-end; margin-top: 10px; max-width: 85%;">
-                    <span style="font-size: 11px; color: var(--text-secondary); font-weight: 600; margin-bottom: 2px; margin-right: 2px;">${adminRole}</span>
+                    <span style="font-size: 11px; color: var(--text-secondary); font-weight: 600; margin-bottom: 2px; margin-right: 2px;">${senderLabel}</span>
                     ${bubbleHtml}
                 </div>
             `;
         } else {
-            const firstName = (this.selectedIncident && this.selectedIncident.reporter) ? this.selectedIncident.reporter.split(' ')[0] : 'Citizen';
             return `
                 <div class="chat-message-row" style="display: flex; gap: 8px; align-items: flex-start; align-self: flex-start; margin-top: 10px; max-width: 85%;">
                     <div>${avatarHtml}</div>
                     <div style="display: flex; flex-direction: column; align-items: flex-start;">
-                        <span style="font-size: 12px; color: var(--text-secondary); font-weight: 600; margin-bottom: 2px; margin-left: 2px;">${firstName}</span>
+                        <span style="font-size: 12px; color: var(--text-secondary); font-weight: 600; margin-bottom: 2px; margin-left: 2px;">${senderLabel}</span>
                         ${bubbleHtml}
                     </div>
                 </div>
@@ -1886,6 +2008,16 @@ class CommandDashboard {
         if (chatInputGroup) {
             chatInputGroup.style.display = isClosed ? "none" : "flex";
         }
+        const chatInputEl = document.getElementById("admin-chat-input");
+        if (chatInputEl) {
+            if (this.isBarangayAssistanceIncident(inc)) {
+                chatInputEl.placeholder = (this.user && this.user.type === 'barangay_admin')
+                    ? "Message MDRRMO Command Center..."
+                    : `Message Brgy. ${inc.barangay || 'Official'}...`;
+            } else {
+                chatInputEl.placeholder = "Message citizen...";
+            }
+        }
         
         let newFeedHtml = "";
 
@@ -1898,7 +2030,8 @@ class CommandDashboard {
         
         // System initial message
         if (baseDetails) {
-            newFeedHtml += `<div class="chat-bubble chat-incoming" style="align-self: flex-start; max-width: 85%; margin-top: 6px;"><strong>System:</strong> SOS Received. Details: ${baseDetails}</div>`;
+            const sysPrefix = this.isBarangayAssistanceIncident(inc) ? 'Barangay Assistance Request' : 'SOS Received';
+            newFeedHtml += `<div class="chat-bubble chat-incoming" style="align-self: flex-start; max-width: 85%; margin-top: 6px;"><strong>System:</strong> ${sysPrefix}. Details: ${baseDetails}</div>`;
         }
         
         let chatMessages = [];
@@ -2437,7 +2570,8 @@ class CommandDashboard {
                                stLower === 'draft' ? 'var(--warning)' : 'var(--info)';
 
             const isBrgyAdmin = this.user && this.user.type === 'barangay_admin';
-            const canAck = isBrgyAdmin && (stLower === 'pending' || stLower === 'new');
+            const isAssistReq = this.isBarangayAssistanceIncident(inc);
+            const canAck = isBrgyAdmin && !isAssistReq && (stLower === 'pending' || stLower === 'new');
 
             html += `
                 <tr class="${inc.status === 'new' ? 'new-incident-row' : ''}">
@@ -2462,7 +2596,7 @@ class CommandDashboard {
                             (inc.category === 'Hardware Emergency' ? `<span style="color: var(--text-muted); font-size: 11px;"><i class="fa-solid fa-microchip"></i> Hardware Log</span>` : 
                             (isBrgyAdmin ? `
                                 <div style="display:flex; gap:4px; align-items:center;">
-                                    <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 11px; background-color: white; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer;" onclick="window.dashSelectIncident('${inc.id}')">Manage</button>
+                                    <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 11px; background-color: white; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer;" onclick="window.dashSelectIncident('${inc.id}')">${isAssistReq ? '<i class="fa-solid fa-comments"></i> Chat MDRRMO' : 'Manage'}</button>
                                     ${canAck ? `<button class="btn btn-primary" style="padding: 4px 8px; font-size: 11px; background-color: #059669; color: white; border: none; border-radius: 4px; cursor: pointer;" onclick="event.stopPropagation(); window.dashAcknowledgeIncident('${inc.id}')">Ack</button>` : ''}
                                 </div>
                             ` : (inc.status !== 'resolved' && inc.status !== 'cancelled' ? 
@@ -4666,6 +4800,7 @@ class CommandDashboard {
                 this.activeHardwareEventId = null;
                 this.clearAssistMapPin();
                 this.closeBarangayEmergencyModal({ submitted: true });
+                this.fetchAdminIncidents();
                 this.loadBarangayDashboardState({ checkPendingEvent: false });
             } else {
                 alert("Failed to submit assistance request: " + (data.error || "Unknown error"));
@@ -4832,7 +4967,7 @@ class CommandDashboard {
         if (countBadge) countBadge.textContent = String(list.length);
 
         if (list.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="5" class="text-center" style="padding: 18px; color: var(--text-muted);">No assistance requests submitted yet.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" class="text-center" style="padding: 18px; color: var(--text-muted);">No assistance requests submitted yet.</td></tr>`;
             return;
         }
 
@@ -4848,6 +4983,9 @@ class CommandDashboard {
                     </td>
                     <td><span class="status-pill" style="font-size:11px; font-weight:700;">${r.status || 'Pending'}</span></td>
                     <td style="font-size:11px; font-weight:600;">${r.assigned_responder || '<span style="color:var(--text-muted);">Awaiting MDRRMO</span>'}</td>
+                    <td>
+                        ${r.incident_id ? `<button type="button" class="btn btn-primary" style="padding:5px 10px; font-size:11px; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;" onclick="window.dashOpenIncidentChat('${r.incident_id}')"><i class="fa-solid fa-comments"></i> Chat MDRRMO</button>` : '<span style="font-size:11px; color:var(--text-muted);">-</span>'}
+                    </td>
                 </tr>
             `;
         }).join('');
