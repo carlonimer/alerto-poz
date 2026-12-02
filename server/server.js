@@ -5519,18 +5519,19 @@ app.post('/api/barangay/assistance-requests', verifyAdminMiddleware(['barangay_a
             return res.status(400).json({ success: false, error: "Exact location and description are required." });
         }
 
-        let resolvedLat = Number(lat);
-        let resolvedLng = Number(lng);
-        if (isNaN(resolvedLat) || isNaN(resolvedLng) || !resolvedLat || !resolvedLng) {
-            resolvedLat = 16.1187;
-            resolvedLng = 120.5668;
-            if (barangayService && Array.isArray(barangayService.barangaysData)) {
-                const bMatch = barangayService.barangaysData.find(b => b.name.toLowerCase() === resolvedBarangay.toLowerCase());
-                if (bMatch && bMatch.lat && bMatch.lng) {
-                    resolvedLat = Number(bMatch.lat);
-                    resolvedLng = Number(bMatch.lng);
-                }
-            }
+        const resolvedLat = Number(lat);
+        const resolvedLng = Number(lng);
+        if (
+            lat === undefined || lat === null || lat === '' ||
+            lng === undefined || lng === null || lng === '' ||
+            isNaN(resolvedLat) || isNaN(resolvedLng) ||
+            resolvedLat < -90 || resolvedLat > 90 ||
+            resolvedLng < -180 || resolvedLng > 180
+        ) {
+            return res.status(400).json({
+                success: false,
+                error: "Please select a valid emergency location pin on the map before submitting."
+            });
         }
 
         const reqId = `BRGY-REQ-${ts}`;

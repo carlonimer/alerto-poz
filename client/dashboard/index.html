@@ -1546,7 +1546,7 @@
 
             <!-- STEP 2B: ASSISTANCE REQUEST FORM ("B. REQUEST MDRRMO / RESPONDER ASSISTANCE") -->
             <div id="brgy-assistance-form-view" class="hidden">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
                 <button type="button" class="btn btn-secondary" id="btn-back-from-assist-form" style="padding: 6px 12px; font-size: 12px;">
                   <i class="fa-solid fa-arrow-left"></i> Back to Options
                 </button>
@@ -1555,8 +1555,62 @@
                 </span>
               </div>
 
-              <form id="brgy-assist-form" style="display: flex; flex-direction: column; gap: 14px;">
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+              <form id="brgy-assist-form" class="assist-modal-grid">
+                <!-- Hidden coordinates captured automatically from the interactive map pin -->
+                <input type="hidden" id="brgy-assist-lat" />
+                <input type="hidden" id="brgy-assist-lng" />
+
+                <!-- Interactive Location Picker Map Column -->
+                <div class="assist-map-panel">
+                  <label style="display: block; font-size: 12px; font-weight: 800; color: #0f172a; margin-bottom: 8px; text-transform: uppercase;">
+                    <i class="fa-solid fa-map-pin" style="color: #dc2626; margin-right: 4px;"></i>
+                    Pin Exact Emergency Location on Map *
+                  </label>
+
+                  <!-- Search Bar & Use My Current Location -->
+                  <div class="assist-map-toolbar">
+                    <div class="assist-map-search-wrap">
+                      <i class="fa-solid fa-magnifying-glass"></i>
+                      <input
+                        type="text"
+                        id="brgy-assist-map-search"
+                        class="input-text"
+                        placeholder="Search Sitio, Purok, Street, or Landmark..."
+                        autocomplete="off"
+                      />
+                      <button type="button" id="btn-assist-map-search" class="btn btn-primary" style="padding: 6px 12px; font-size: 12px; white-space: nowrap;">
+                        Search
+                      </button>
+                    </div>
+                    <button type="button" id="btn-assist-use-gps" class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;">
+                      <i class="fa-solid fa-location-crosshairs" style="color: #2563eb;"></i> Use My Current Location
+                    </button>
+                  </div>
+                  <div id="brgy-assist-search-results" class="assist-search-results hidden"></div>
+
+                  <!-- Interactive Leaflet Map -->
+                  <div style="position: relative; border-radius: 10px; overflow: hidden; border: 1.5px solid #cbd5e1;">
+                    <div id="brgy-assist-map" class="assist-leaflet-map"></div>
+                    <div style="position: absolute; bottom: 8px; left: 8px; right: 8px; z-index: 500; background: rgba(15, 23, 42, 0.86); color: white; padding: 6px 10px; border-radius: 7px; font-size: 11px; display: flex; justify-content: space-between; align-items: center; gap: 8px; pointer-events: none;">
+                      <span><i class="fa-solid fa-hand-pointer" style="color: #38bdf8; margin-right: 4px;"></i> Click anywhere on the map or drag the pin to set the exact spot.</span>
+                      <span id="brgy-assist-pin-status" style="font-weight: 700; color: #fde047; white-space: nowrap;">No pin selected</span>
+                    </div>
+                  </div>
+
+                  <!-- Selected Address / Location Name Displayed Below Map -->
+                  <div id="brgy-assist-address-card" style="margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #ffffff; border: 1px solid #cbd5e1; display: flex; align-items: flex-start; gap: 8px;">
+                    <i class="fa-solid fa-location-dot" style="color: #dc2626; margin-top: 2px; font-size: 15px;"></i>
+                    <div style="min-width: 0; flex: 1;">
+                      <div style="font-size: 10px; font-weight: 800; text-transform: uppercase; color: #64748b; letter-spacing: 0.4px;">Selected Pinned Location</div>
+                      <div id="brgy-assist-selected-address" style="font-size: 13px; font-weight: 700; color: #0f172a; margin-top: 2px; line-height: 1.35;">
+                        Tap or click on the map to drop a location pin.
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Assistance Request Form Fields Column -->
+                <div style="display: flex; flex-direction: column; gap: 12px;">
                   <div class="form-group" style="margin: 0;">
                     <label>Assistance Type Needed</label>
                     <select id="brgy-assist-type" class="select-dropdown" required>
@@ -1572,36 +1626,26 @@
                     <label>Number of Affected People (If Known)</label>
                     <input type="text" id="brgy-assist-people" class="input-text" placeholder="e.g. 15 individuals / 4 families" />
                   </div>
-                </div>
 
-                <div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 14px;">
                   <div class="form-group" style="margin: 0;">
-                    <label>Exact Location (Sitio / Purok / Landmark)</label>
+                    <label>Exact Location / Landmark Details (Sitio / Purok / Street)</label>
                     <input type="text" id="brgy-assist-location" class="input-text" placeholder="e.g. Purok 3 near Barangay Hall, Brgy. Buneg" required />
                   </div>
+
                   <div class="form-group" style="margin: 0;">
-                    <label>Latitude</label>
-                    <input type="number" step="any" id="brgy-assist-lat" class="input-text" value="16.1187" required />
+                    <label>Description &amp; Assistance Details</label>
+                    <textarea id="brgy-assist-desc" class="textarea-input" rows="3" placeholder="Provide complete situation details so MDRRMO can verify and assign the appropriate responders..." required></textarea>
                   </div>
+
                   <div class="form-group" style="margin: 0;">
-                    <label>Longitude</label>
-                    <input type="number" step="any" id="brgy-assist-lng" class="input-text" value="120.5668" required />
+                    <label>Optional Photo Attachment</label>
+                    <input type="file" id="brgy-assist-photo" accept="image/*" class="input-text" style="padding: 6px;" />
                   </div>
-                </div>
 
-                <div class="form-group" style="margin: 0;">
-                  <label>Description &amp; Assistance Details</label>
-                  <textarea id="brgy-assist-desc" class="textarea-input" rows="3" placeholder="Provide complete situation details so MDRRMO can verify and assign the appropriate responders..." required></textarea>
+                  <button type="submit" id="btn-submit-assist-request" class="btn btn-danger" style="width: 100%; padding: 13px; font-size: 14px; font-weight: 800; margin-top: 2px;">
+                    <i class="fa-solid fa-paper-plane"></i> Submit Assistance Request
+                  </button>
                 </div>
-
-                <div class="form-group" style="margin: 0;">
-                  <label>Optional Photo Attachment</label>
-                  <input type="file" id="brgy-assist-photo" accept="image/*" class="input-text" style="padding: 6px;" />
-                </div>
-
-                <button type="submit" id="btn-submit-assist-request" class="btn btn-danger" style="width: 100%; padding: 13px; font-size: 14px; font-weight: 800;">
-                  <i class="fa-solid fa-paper-plane"></i> Submit Assistance Request
-                </button>
               </form>
             </div>
           </div>

@@ -13,8 +13,9 @@ const LANDMARKS = [
 ];
 
 class CommandDashboard {
-    constructor(user) {
+    constructor(user, authToken = null) {
         this.user = user;
+        this.authToken = authToken || sessionStorage.getItem("alerto_admin_token") || localStorage.getItem("alerto_admin_token") || null;
         this.socket = null;
         
         // Hydrated states from server
@@ -51,10 +52,21 @@ class CommandDashboard {
         this.floodVertexMarkers = [];
         this.floodGpsMarker = null;
         this.isFreehandDrawing = false;
+
+        // Option B (Assistance Request) Interactive Location Map state
+        this.assistMap = null;
+        this.assistPinMarker = null;
+        this.assistSelectedLatLng = null;
+        this.assistLastAutoAddress = '';
+        this.assistGeocodeSeq = 0;
         
         this.initDOM();
         
         this.initSocket();
+    }
+
+    getAuthToken() {
+        return this.authToken || sessionStorage.getItem("alerto_admin_token") || localStorage.getItem("alerto_admin_token");
     }
 
     initDOM() {
@@ -369,7 +381,7 @@ class CommandDashboard {
             fd.append('media', file);
             
             try {
-                const token = localStorage.getItem("alerto_admin_token");
+                const token = this.getAuthToken();
                 const headers = {};
                 if (token) headers['Authorization'] = `Bearer ${token}`;
                 const res = await fetch(`/api/incidents/${this.selectedIncident.id}/messages`, {
@@ -567,7 +579,7 @@ class CommandDashboard {
         
         this.socket.on('connect', () => {
             this.updateNetworkUI(true);
-            const token = localStorage.getItem("alerto_admin_token");
+            const token = this.getAuthToken();
             if (token) {
                 this.socket.emit('register-admin-session', { token });
             }
@@ -965,7 +977,7 @@ class CommandDashboard {
     }
 
     async fetchAdminIncidents() {
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         if (!token) return;
 
         let endpoint = '';
@@ -1136,7 +1148,7 @@ class CommandDashboard {
         const respEl = document.getElementById(`mdrrmo-flood-resp-${id}`);
         const status = statusEl ? statusEl.value : 'Verified';
         const assigned_responder = respEl ? respEl.value : '';
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
 
         try {
             const res = await fetch(`/api/mdrrmo/flood-reports/${encodeURIComponent(id)}`, {
@@ -1232,7 +1244,7 @@ class CommandDashboard {
         const respEl = document.getElementById(`mdrrmo-assist-resp-${id}`);
         const status = statusEl ? statusEl.value : 'Verified';
         const assigned_responder = respEl ? respEl.value : '';
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
 
         try {
             const res = await fetch(`/api/mdrrmo/assistance-requests/${encodeURIComponent(id)}`, {
@@ -1284,7 +1296,7 @@ class CommandDashboard {
             return;
         }
 
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         try {
             const res = await fetch("/api/mdrrmo/community-notifications", {
                 method: "POST",
@@ -1886,7 +1898,7 @@ class CommandDashboard {
         // Fetch new messages from API
         if (inc.id && !inc.id.startsWith("DRAFT-")) {
             try {
-                const token = localStorage.getItem("alerto_admin_token");
+                const token = this.getAuthToken();
                 const headers = {};
                 if (token) headers['Authorization'] = `Bearer ${token}`;
                 const response = await fetch(`/api/incidents/${inc.id}/messages`, { headers });
@@ -1989,7 +2001,7 @@ class CommandDashboard {
         fd.append('clientMessageId', clientMessageId);
         
         try {
-            const token = localStorage.getItem("alerto_admin_token");
+            const token = this.getAuthToken();
             const headers = {};
             if (token) headers['Authorization'] = `Bearer ${token}`;
             const res = await fetch(`/api/incidents/${this.selectedIncident.id}/messages`, {
@@ -2172,7 +2184,7 @@ class CommandDashboard {
         this.dispatchBtn.disabled = true;
         
         try {
-            const token = localStorage.getItem("alerto_admin_token");
+            const token = this.getAuthToken();
             if (selectedVehicleObj && String(selectedVehicleObj.status).toLowerCase() === 'available') {
                 await fetch(`/api/rescue-vehicles/${selectedVehicleObj.id}/assign`, {
                     method: 'POST',
@@ -2299,7 +2311,7 @@ class CommandDashboard {
             : 'Command Center';
         const clientMessageId = 'admin-status-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9);
         try {
-            const token = localStorage.getItem("alerto_admin_token");
+            const token = this.getAuthToken();
             const headers = { 'Content-Type': 'application/json' };
             if (token) headers['Authorization'] = `Bearer ${token}`;
             await fetch(`/api/incidents/${this.selectedIncident.id}/messages`, {
@@ -2857,7 +2869,7 @@ class CommandDashboard {
     }
 
     async loadRescueVehicles() {
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         try {
             const res = await fetch("/api/rescue-vehicles", {
                 headers: token ? { "Authorization": `Bearer ${token}` } : {}
@@ -3204,7 +3216,7 @@ class CommandDashboard {
             btn.disabled = true;
         }
 
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         const url = isEdit ? `/api/rescue-vehicles/${encodeURIComponent(idVal)}` : `/api/rescue-vehicles`;
         const method = isEdit ? "PUT" : "POST";
 
@@ -3257,7 +3269,7 @@ class CommandDashboard {
         const confirmed = confirm(`Are you sure you want to remove "${vehicle.name}" (${vehicle.plate_number || vehicle.number} — Brgy. ${vehicle.barangay}) from the active rescue vehicle list?\n\nNote: Past assignment and return history for this vehicle will be preserved.`);
         if (!confirmed) return;
 
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         try {
             const res = await fetch(`/api/rescue-vehicles/${encodeURIComponent(id)}`, {
                 method: "DELETE",
@@ -3328,7 +3340,7 @@ class CommandDashboard {
             return;
         }
 
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         try {
             const res = await fetch(`/api/rescue-vehicles/${encodeURIComponent(vehicleId)}/assign`, {
                 method: "POST",
@@ -3358,7 +3370,7 @@ class CommandDashboard {
         const confirmed = confirm(`Mark "${vehicle.name}" (${vehicle.plate_number || vehicle.number}) as Returned and Available?`);
         if (!confirmed) return;
 
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         try {
             const res = await fetch(`/api/rescue-vehicles/${encodeURIComponent(id)}/return`, {
                 method: "POST",
@@ -3519,6 +3531,22 @@ class CommandDashboard {
             });
         }
 
+        const btnAssistSearch = document.getElementById("btn-assist-map-search");
+        const assistSearchInput = document.getElementById("brgy-assist-map-search");
+        if (btnAssistSearch) {
+            btnAssistSearch.addEventListener("click", () => {
+                this.searchAssistLocation();
+            });
+        }
+        if (assistSearchInput) {
+            assistSearchInput.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    this.searchAssistLocation();
+                }
+            });
+        }
+
         const btnRefreshBrgyDash = document.getElementById("btn-refresh-brgy-dashboard");
         if (btnRefreshBrgyDash) {
             btnRefreshBrgyDash.addEventListener("click", () => {
@@ -3578,7 +3606,7 @@ class CommandDashboard {
 
         // Acknowledge receipt of the button event to the backend (does NOT submit any report)
         if (triggerEvent && triggerEvent.id && !String(triggerEvent.id).startsWith('HW-SIM-')) {
-            const token = localStorage.getItem("alerto_admin_token");
+            const token = this.getAuthToken();
             if (token) {
                 fetch(`/api/barangay/hardware-events/${encodeURIComponent(triggerEvent.id)}/acknowledge`, {
                     method: "POST",
@@ -3619,13 +3647,249 @@ class CommandDashboard {
                 this.setFloodDrawMode('polygon');
             }, 90);
         } else if (viewName === 'assist') {
-            const locInput = document.getElementById("brgy-assist-location");
-            if (locInput && !locInput.value) locInput.value = `${brgyName} Hall / Emergency Site`;
-            const latInput = document.getElementById("brgy-assist-lat");
-            const lngInput = document.getElementById("brgy-assist-lng");
-            if (latInput && !latInput.value) latInput.value = center.lat;
-            if (lngInput && !lngInput.value) lngInput.value = center.lng;
+            setTimeout(() => {
+                this.initAssistLocationMap();
+                if (this.assistMap) {
+                    this.assistMap.invalidateSize();
+                }
+            }, 90);
         }
+    }
+
+    initAssistLocationMap() {
+        const container = document.getElementById("brgy-assist-map");
+        if (!container) return;
+        if (this.assistMap) {
+            this.assistMap.invalidateSize();
+            return;
+        }
+
+        const center = this.getBarangayDefaultCenter();
+        this.assistMap = L.map("brgy-assist-map", {
+            center: [center.lat, center.lng],
+            zoom: 16,
+            attributionControl: false
+        });
+
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            maxZoom: 19
+        }).addTo(this.assistMap);
+
+        this.assistMap.on("click", (e) => {
+            this.setAssistMapPin(e.latlng.lat, e.latlng.lng);
+        });
+    }
+
+    setAssistMapPin(lat, lng, customLabel = null) {
+        const numLat = Number(lat);
+        const numLng = Number(lng);
+        if (isNaN(numLat) || isNaN(numLng)) return;
+
+        if (!this.assistMap) this.initAssistLocationMap();
+        this.assistSelectedLatLng = { lat: numLat, lng: numLng };
+
+        const latInput = document.getElementById("brgy-assist-lat");
+        const lngInput = document.getElementById("brgy-assist-lng");
+        if (latInput) latInput.value = numLat.toFixed(6);
+        if (lngInput) lngInput.value = numLng.toFixed(6);
+
+        const pinIcon = L.divIcon({
+            className: 'assist-pin-marker',
+            html: `<div style="color:#dc2626; font-size:34px; line-height:1; text-shadow:0 3px 8px rgba(0,0,0,0.45); transform:translate(-50%,-100%);"><i class="fa-solid fa-location-dot"></i></div>`,
+            iconSize: [0, 0],
+            iconAnchor: [0, 0]
+        });
+
+        if (this.assistPinMarker && this.assistMap) {
+            this.assistPinMarker.setLatLng([numLat, numLng]);
+        } else if (this.assistMap) {
+            this.assistPinMarker = L.marker([numLat, numLng], {
+                icon: pinIcon,
+                draggable: true
+            }).addTo(this.assistMap);
+
+            this.assistPinMarker.on("dragend", (ev) => {
+                const pos = ev.target.getLatLng();
+                this.setAssistMapPin(pos.lat, pos.lng);
+            });
+        }
+
+        if (this.assistMap) {
+            const currentZoom = this.assistMap.getZoom();
+            this.assistMap.setView([numLat, numLng], Math.max(currentZoom, 16));
+        }
+
+        const pinStatusEl = document.getElementById("brgy-assist-pin-status");
+        if (pinStatusEl) {
+            pinStatusEl.textContent = "Pin selected (drag to adjust)";
+            pinStatusEl.style.color = "#4ade80";
+        }
+
+        this.reverseGeocodeAssistPin(numLat, numLng, customLabel);
+    }
+
+    clearAssistMapPin() {
+        this.assistSelectedLatLng = null;
+        this.assistLastAutoAddress = '';
+        const latInput = document.getElementById("brgy-assist-lat");
+        const lngInput = document.getElementById("brgy-assist-lng");
+        if (latInput) latInput.value = "";
+        if (lngInput) lngInput.value = "";
+
+        if (this.assistPinMarker && this.assistMap) {
+            this.assistMap.removeLayer(this.assistPinMarker);
+            this.assistPinMarker = null;
+        }
+        const pinStatusEl = document.getElementById("brgy-assist-pin-status");
+        if (pinStatusEl) {
+            pinStatusEl.textContent = "No pin selected";
+            pinStatusEl.style.color = "#fde047";
+        }
+        const addrEl = document.getElementById("brgy-assist-selected-address");
+        if (addrEl) {
+            addrEl.textContent = "Tap or click on the map to drop a location pin.";
+        }
+        const searchResEl = document.getElementById("brgy-assist-search-results");
+        if (searchResEl) {
+            searchResEl.classList.add("hidden");
+            searchResEl.innerHTML = "";
+        }
+    }
+
+    async reverseGeocodeAssistPin(lat, lng, customLabel = null) {
+        const seq = ++this.assistGeocodeSeq;
+        const addrEl = document.getElementById("brgy-assist-selected-address");
+        const locInput = document.getElementById("brgy-assist-location");
+
+        if (addrEl) {
+            addrEl.textContent = customLabel ? customLabel : "Resolving pinned address...";
+        }
+
+        let resolvedAddress = customLabel || "";
+        try {
+            const res = await fetch(`/api/geocode/reverse?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`);
+            if (res.ok) {
+                const data = await res.json();
+                if (seq !== this.assistGeocodeSeq) return;
+                if (data && data.formattedAddress) {
+                    resolvedAddress = customLabel
+                        ? `${customLabel} — ${data.formattedAddress}`
+                        : data.formattedAddress;
+                } else if (data && data.barangay) {
+                    resolvedAddress = customLabel || `Barangay ${data.barangay}, Pozorrubio, Pangasinan`;
+                }
+            }
+        } catch (e) {
+            console.warn("Reverse geocoding fallback:", e);
+        }
+
+        if (seq !== this.assistGeocodeSeq) return;
+        if (!resolvedAddress) {
+            const brgy = (this.user && this.user.barangay) ? `Barangay ${this.user.barangay}, Pozorrubio` : "Pozorrubio, Pangasinan";
+            resolvedAddress = `Pinned location in ${brgy}`;
+        }
+
+        if (addrEl) {
+            addrEl.textContent = resolvedAddress;
+        }
+        if (locInput) {
+            const curVal = locInput.value.trim();
+            if (!curVal || curVal === this.assistLastAutoAddress) {
+                locInput.value = customLabel || resolvedAddress;
+                this.assistLastAutoAddress = locInput.value;
+            }
+        }
+    }
+
+    async searchAssistLocation() {
+        const input = document.getElementById("brgy-assist-map-search");
+        const resultsEl = document.getElementById("brgy-assist-search-results");
+        if (!input || !resultsEl) return;
+
+        const query = input.value.trim();
+        if (!query) {
+            resultsEl.classList.add("hidden");
+            resultsEl.innerHTML = "";
+            return;
+        }
+
+        resultsEl.classList.remove("hidden");
+        resultsEl.innerHTML = `<div style="padding:10px; font-size:12px; color:#64748b;"><i class="fa-solid fa-spinner fa-spin"></i> Searching "${query}" in Pozorrubio...</div>`;
+
+        const matches = [];
+        const qLower = query.toLowerCase();
+
+        // Check local Pozorrubio barangays & known landmarks first
+        if (window.POZORRUBIO_BARANGAYS && Array.isArray(window.POZORRUBIO_BARANGAYS)) {
+            window.POZORRUBIO_BARANGAYS.forEach(b => {
+                if (b.name && b.name.toLowerCase().includes(qLower) && b.lat && b.lng) {
+                    matches.push({
+                        label: `Barangay ${b.name}, Pozorrubio, Pangasinan`,
+                        shortName: `Barangay ${b.name}`,
+                        lat: Number(b.lat),
+                        lng: Number(b.lng)
+                    });
+                }
+            });
+        }
+        if (typeof LANDMARKS !== 'undefined' && Array.isArray(LANDMARKS)) {
+            LANDMARKS.forEach(lm => {
+                if (lm.name && lm.name.toLowerCase().includes(qLower)) {
+                    matches.push({
+                        label: `${lm.name}, Pozorrubio, Pangasinan`,
+                        shortName: lm.name,
+                        lat: Number(lm.lat),
+                        lng: Number(lm.lng)
+                    });
+                }
+            });
+        }
+
+        // Query OpenStreetMap Nominatim scoped to Pozorrubio, Pangasinan
+        try {
+            const searchQ = query.toLowerCase().includes('pozorrubio')
+                ? `${query}, Pangasinan, Philippines`
+                : `${query}, Pozorrubio, Pangasinan, Philippines`;
+            const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(searchQ)}`;
+            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            if (res.ok) {
+                const items = await res.json();
+                if (Array.isArray(items)) {
+                    items.forEach(it => {
+                        const lat = Number(it.lat);
+                        const lng = Number(it.lon);
+                        if (!isNaN(lat) && !isNaN(lng)) {
+                            const label = it.display_name || query;
+                            const shortName = label.split(',')[0].trim();
+                            if (!matches.some(m => Math.abs(m.lat - lat) < 0.0002 && Math.abs(m.lng - lng) < 0.0002)) {
+                                matches.push({ label, shortName, lat, lng });
+                            }
+                        }
+                    });
+                }
+            }
+        } catch (err) {
+            console.warn("Map location search error:", err);
+        }
+
+        if (matches.length === 0) {
+            resultsEl.innerHTML = `<div style="padding:10px; font-size:12px; color:#dc2626;">No matching Sitio, Purok, Street, or Landmark found. Click directly on the map to drop your pin.</div>`;
+            return;
+        }
+
+        resultsEl.innerHTML = "";
+        matches.slice(0, 6).forEach(item => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "assist-search-result-item";
+            btn.innerHTML = `<i class="fa-solid fa-location-dot" style="color:#dc2626; margin-top:2px;"></i><span><strong>${item.shortName}</strong><br><span style="font-size:11px; color:#64748b;">${item.label}</span></span>`;
+            btn.addEventListener("click", () => {
+                this.setAssistMapPin(item.lat, item.lng, item.shortName);
+                resultsEl.classList.add("hidden");
+                resultsEl.innerHTML = "";
+            });
+            resultsEl.appendChild(btn);
+        });
     }
 
     locateFloodMapGps() {
@@ -3654,22 +3918,36 @@ class CommandDashboard {
     }
 
     locateAssistanceGps() {
-        const center = this.getBarangayDefaultCenter();
-        const latInput = document.getElementById("brgy-assist-lat");
-        const lngInput = document.getElementById("brgy-assist-lng");
-        const setCoords = (lat, lng) => {
-            if (latInput) latInput.value = Number(lat).toFixed(6);
-            if (lngInput) lngInput.value = Number(lng).toFixed(6);
-        };
-        if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(
-                (pos) => setCoords(pos.coords.latitude, pos.coords.longitude),
-                () => setCoords(center.lat, center.lng),
-                { enableHighAccuracy: true, timeout: 5000 }
-            );
-        } else {
-            setCoords(center.lat, center.lng);
+        const btn = document.getElementById("btn-assist-use-gps");
+        const ogHtml = btn ? btn.innerHTML : "";
+        if (!navigator.geolocation) {
+            alert("Geolocation is not supported by this browser. Please click directly on the map to drop your location pin.");
+            return;
         }
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Locating...';
+        }
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = ogHtml;
+                }
+                this.setAssistMapPin(pos.coords.latitude, pos.coords.longitude);
+                if (this.assistMap) {
+                    this.assistMap.setView([pos.coords.latitude, pos.coords.longitude], 17);
+                }
+            },
+            (err) => {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = ogHtml;
+                }
+                alert(`Unable to retrieve your current GPS location (${err && err.message ? err.message : 'permission denied'}). Please allow location access or click directly on the map to drop a pin.`);
+            },
+            { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        );
     }
 
     setFloodDrawMode(mode) {
@@ -4144,7 +4422,7 @@ class CommandDashboard {
 
         const geojson = this.buildCurrentFloodGeoJSON();
         const photo_url = await this.readFileAsDataUrl("brgy-flood-photo");
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         const brgyName = (this.user && this.user.barangay) ? this.user.barangay : "Buneg";
 
         const ogText = submitBtn ? submitBtn.innerHTML : "";
@@ -4217,17 +4495,21 @@ class CommandDashboard {
         const location_label = locInput ? locInput.value.trim() : "";
         const affected_people = peopleInput ? peopleInput.value.trim() : "";
         const description = descInput ? descInput.value.trim() : "";
-        const center = this.getBarangayDefaultCenter();
-        const lat = (latInput && latInput.value) ? Number(latInput.value) : center.lat;
-        const lng = (lngInput && lngInput.value) ? Number(lngInput.value) : center.lng;
 
+        const lat = this.assistSelectedLatLng ? this.assistSelectedLatLng.lat : (latInput && latInput.value ? Number(latInput.value) : NaN);
+        const lng = this.assistSelectedLatLng ? this.assistSelectedLatLng.lng : (lngInput && lngInput.value ? Number(lngInput.value) : NaN);
+
+        if (isNaN(lat) || isNaN(lng)) {
+            alert("Please select the emergency location on the map (click anywhere on the map, search a Sitio/Purok/Landmark, or click 'Use My Current Location').");
+            return;
+        }
         if (!location_label || !description) {
-            alert("Please enter the exact location and description for the assistance request.");
+            alert("Please enter the exact location details and description for the assistance request.");
             return;
         }
 
         const photo_url = await this.readFileAsDataUrl("brgy-assist-photo");
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         const brgyName = (this.user && this.user.barangay) ? this.user.barangay : "Buneg";
 
         const ogText = submitBtn ? submitBtn.innerHTML : "";
@@ -4260,9 +4542,13 @@ class CommandDashboard {
                 alert("✅ Assistance Request submitted to MDRRMO Command Center!");
                 if (descInput) descInput.value = "";
                 if (peopleInput) peopleInput.value = "";
+                if (locInput) locInput.value = "";
+                const searchInput = document.getElementById("brgy-assist-map-search");
+                if (searchInput) searchInput.value = "";
                 const photoEl = document.getElementById("brgy-assist-photo");
                 if (photoEl) photoEl.value = "";
                 this.activeHardwareEventId = null;
+                this.clearAssistMapPin();
                 this.closeBarangayEmergencyModal();
                 this.loadBarangayDashboardState();
             } else {
@@ -4273,7 +4559,7 @@ class CommandDashboard {
             alert("Network error while submitting assistance request.");
         } finally {
             if (submitBtn) {
-                submitBtn.innerHTML = ogText || '<i class="fa-solid fa-paper-plane"></i> Submit Assistance Request to MDRRMO';
+                submitBtn.innerHTML = ogText || '<i class="fa-solid fa-paper-plane"></i> Submit Assistance Request';
                 submitBtn.disabled = false;
             }
         }
@@ -4281,7 +4567,7 @@ class CommandDashboard {
 
     async loadBarangayDashboardState() {
         if (!this.user || this.user.type !== 'barangay_admin') return;
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         if (!token) return;
 
         try {
@@ -4981,7 +5267,7 @@ class CommandDashboard {
 
     // ID Verifications Management
     async updatePendingIdCount() {
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         const badge = document.getElementById("badge-pending-id-count");
         if (!token || !badge) return;
 
@@ -5007,7 +5293,7 @@ class CommandDashboard {
     async loadIdVerifications() {
         const tbody = document.getElementById("id-verifications-table-body");
         const filterSelect = document.getElementById("id-verif-status-filter");
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
 
         if (!tbody || !token) return;
 
@@ -5133,7 +5419,7 @@ class CommandDashboard {
         const rejectContainer = document.getElementById("id-rejection-reason-container");
         const rejectInput = document.getElementById("id-rejection-reason-input");
         const actionsContainer = document.getElementById("id-review-actions");
-        const token = localStorage.getItem("alerto_admin_token") || "";
+        const token = this.getAuthToken() || "";
 
         if (!modal || !infoContainer || !photosGrid || !actionsContainer) return;
 
@@ -5257,7 +5543,7 @@ class CommandDashboard {
     }
 
     async submitIdReview(userId, action, reason) {
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         if (!token) {
             alert("Session expired. Please log in again.");
             return;
@@ -5508,7 +5794,7 @@ class CommandDashboard {
 
     async submitWeatherChange(targetStatus) {
         const modal = document.getElementById("modal-weather-confirm");
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         const alertBox = document.getElementById("weather-alert-box");
         const alertMsg = document.getElementById("weather-alert-msg");
         const alertIcon = document.getElementById("weather-alert-icon");
@@ -5565,7 +5851,7 @@ class CommandDashboard {
 
     async loadWeatherHistory() {
         const tbody = document.getElementById("weather-history-table-body");
-        const token = localStorage.getItem("alerto_admin_token");
+        const token = this.getAuthToken();
         if (!tbody) return;
 
         try {
@@ -5653,8 +5939,8 @@ function initAuthGateway() {
             const data = await res.json();
             
             if (data.success && (["mdrrmo_admin", "bfp_admin", "pnp_admin", "barangay_admin", "authority"].includes(data.user.type))) {
-                localStorage.setItem("alerto_admin_auth", JSON.stringify(data.user));
-                if (data.token) localStorage.setItem("alerto_admin_token", data.token);
+                sessionStorage.setItem("alerto_admin_auth", JSON.stringify(data.user));
+                if (data.token) sessionStorage.setItem("alerto_admin_token", data.token);
                 
                 // Set Header based on role
                 const dashTitle = document.querySelector(".branding-text h1");
@@ -5723,8 +6009,8 @@ function initAuthGateway() {
                 document.getElementById("dash-header").style.display = "flex";
                 document.getElementById("dash-main").style.display = "grid";
                 
-                // Initialize dashboard components
-                commandDashboard = new CommandDashboard(data.user);
+                // Initialize dashboard components with per-tab isolated auth token
+                commandDashboard = new CommandDashboard(data.user, data.token || null);
                 window.commandDashboard = commandDashboard;
             } else {
                 authError.textContent = data.error || "Authentication failed.";
