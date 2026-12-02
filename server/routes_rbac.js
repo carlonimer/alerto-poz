@@ -4,8 +4,14 @@ module.exports = function(app, getDBState, pool, useMySQL) {
 
     const normalizeBrgy = (val) => String(val || '').trim().replace(/^(barangay|brgy\.?)\s+/i, '').trim().toLowerCase();
 
+    const isBarangayFloodPolygonRecord = (i) => {
+        const d = String((i && i.details) || '').trim().toUpperCase();
+        return d.startsWith('[BARANGAY FLOOD ALERT') || d.startsWith('[BARANGAY FLOOD REPORT');
+    };
+
     const filterIncidents = (incidents, assigned_agency, barangay = null) => {
         return (incidents || []).filter(i => {
+            if (isBarangayFloodPolygonRecord(i)) return false;
             let agency = i.assigned_agency;
             const cat = (i.category || '').toLowerCase();
             if (!agency) {
@@ -35,7 +41,7 @@ module.exports = function(app, getDBState, pool, useMySQL) {
 
     app.get('/api/admin/incidents', verifyAdmin(), async (req, res) => {
         const state = await getDBState();
-        res.json({ incidents: state.incidents || [] });
+        res.json({ incidents: (state.incidents || []).filter(i => !isBarangayFloodPolygonRecord(i)) });
     });
 
     app.get('/api/bfp/incidents', verifyAdmin(['bfp_admin']), async (req, res) => {

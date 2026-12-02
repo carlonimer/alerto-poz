@@ -544,13 +544,19 @@ class CommandDashboard {
         }
     }
 
+    isBarangayFloodIncidentRecord(inc) {
+        const d = String((inc && inc.details) || '').trim().toUpperCase();
+        return d.startsWith('[BARANGAY FLOOD ALERT') || d.startsWith('[BARANGAY FLOOD REPORT');
+    }
+
     filterIncidents(incidentsList) {
-        if (!this.user || !this.user.type) return incidentsList;
+        const cleaned = (incidentsList || []).filter(inc => !this.isBarangayFloodIncidentRecord(inc));
+        if (!this.user || !this.user.type) return cleaned;
         const role = this.user.type; // bfp_admin, pnp_admin, mdrrmo_admin, barangay_admin
         const normalizeBrgy = (val) => String(val || '').trim().replace(/^(barangay|brgy\.?)\s+/i, '').trim().toLowerCase();
         const brgy = normalizeBrgy(this.user.barangay);
 
-        return incidentsList.filter(inc => {
+        return cleaned.filter(inc => {
             // Map legacy null assigned_agency based on category
             let agency = inc.assigned_agency;
             const cat = (inc.category || '').toLowerCase();
@@ -598,7 +604,7 @@ class CommandDashboard {
         // Load initial state database from backend server
         this.socket.on('init-state', async (db) => {
             if (db && Array.isArray(db.incidents)) {
-                this.allIncidents = db.incidents.filter(i => (i.status || '').toLowerCase() !== 'draft' || Boolean(this.normalizeCategory(i)));
+                this.allIncidents = db.incidents.filter(i => !this.isBarangayFloodIncidentRecord(i) && ((i.status || '').toLowerCase() !== 'draft' || Boolean(this.normalizeCategory(i))));
             }
             // Fetch strictly authorized incidents via API instead of public broadcast
             await this.fetchAdminIncidents();
@@ -1006,7 +1012,7 @@ class CommandDashboard {
             if (roleRes && roleRes.ok) {
                 const data = await roleRes.json();
                 if (data.incidents) {
-                    this.incidents = data.incidents;
+                    this.incidents = data.incidents.filter(i => !this.isBarangayFloodIncidentRecord(i));
                 }
             }
 
@@ -4373,7 +4379,7 @@ class CommandDashboard {
                     <b>Severity:</b> ${style.label}
                 </div>
                 <div style="font-size:11px; color:#475569; margin-bottom:6px;">
-                    <b>Status:</b> ${zone.status || 'Pending Verification'} ${zone.assigned_responder ? `• <b>Unit:</b> ${zone.assigned_responder}` : ''}
+                    <b>Status:</b> ${zone.status || 'Active'} ${zone.assigned_responder ? `• <b>Unit:</b> ${zone.assigned_responder}` : ''}
                 </div>
                 <div style="font-size:12px; color:#334155; background:#f8fafc; padding:6px 8px; border-radius:6px; border-left:3px solid ${style.color}; margin-bottom:6px;">
                     ${zone.description || 'Flooded area report.'}
@@ -4397,6 +4403,7 @@ class CommandDashboard {
             });
         }
         this.commandFloodZoneLayers = [];
+        this.commandFloodZoneLayerById = {};
 
         const activeZones = (this.flood_zones || []).filter(zone =>
             !['deleted', 'subsided', 'rejected', 'resolved'].includes(String(zone.status || 'active').toLowerCase())
@@ -4404,7 +4411,10 @@ class CommandDashboard {
 
         activeZones.forEach(zone => {
             const layer = this.createFloodZoneLeafletLayer(zone, this.map);
-            if (layer) this.commandFloodZoneLayers.push(layer);
+            if (layer) {
+                this.commandFloodZoneLayers.push(layer);
+                if (zone.id) this.commandFloodZoneLayerById[zone.id] = layer;
+            }
         });
 
         // Update floating Active Flooded Barangays pill bar on the Command Map
@@ -4480,8 +4490,12 @@ class CommandDashboard {
             setTimeout(() => {
                 if (this.map) {
                     this.map.setView([Number(lat), Number(lng)], 17);
+                    const layer = this.commandFloodZoneLayerById && this.commandFloodZoneLayerById[id];
+                    if (layer && typeof layer.openPopup === "function") {
+                        layer.openPopup();
+                    }
                 }
-            }, 120);
+            }, 150);
         }
     }
 

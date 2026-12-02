@@ -3181,22 +3181,29 @@ class CitizenMobileClient {
             }
 
             if (shapeLayer) {
-                const timeStr = new Date(zone.created_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                const timeStr = new Date(Number(zone.created_at) || zone.created_at || Date.now()).toLocaleString();
+                const photoHtml = zone.photo_url
+                    ? `<div style="margin:6px 0;"><img src="${zone.photo_url}" class="flood-popup-photo" style="max-width:100%; max-height:140px; border-radius:8px; cursor:pointer; object-fit:cover; display:block;" title="Tap to view full photo" /></div>`
+                    : '';
                 const popupHtml = `
-                    <div style="min-width:190px; font-family:inherit;">
-                        <div style="font-weight:800; color:${color}; font-size:13px; margin-bottom:3px;">
-                            🌊 FLOOD ALERT: Brgy. ${zone.barangay}
+                    <div style="min-width:220px; max-width:270px; font-family:inherit;">
+                        <div style="font-weight:800; color:${color}; font-size:13px; margin-bottom:4px;">
+                            🌊 FLOOD POLYGON: Brgy. ${zone.barangay}
                         </div>
-                        <div style="font-size:12px; font-weight:700; color:#0f172a; margin-bottom:4px;">
+                        <div style="font-size:12px; font-weight:700; color:#1e293b; margin-bottom:4px;">
                             📍 ${zone.location_label || `Barangay ${zone.barangay}`}
                         </div>
-                        <div style="font-size:11px; color:#334155; margin-bottom:5px;">
-                            <b>Antas ng Baha:</b> ${sevLabel}
+                        <div style="font-size:11px; color:#475569; margin-bottom:4px;">
+                            <b>Severity:</b> ${sevLabel}
                         </div>
-                        <div style="font-size:12px; color:#1e293b; background:#fff7ed; padding:6px 8px; border-radius:6px; border-left:3px solid ${color};">
+                        <div style="font-size:11px; color:#475569; margin-bottom:6px;">
+                            <b>Status:</b> ${zone.status || 'Active'}
+                        </div>
+                        <div style="font-size:12px; color:#334155; background:#f8fafc; padding:6px 8px; border-radius:6px; border-left:3px solid ${color}; margin-bottom:6px;">
                             ${zone.description || 'Iwasan ang binabahang lugar.'}
                         </div>
-                        <div style="font-size:10px; color:#64748b; margin-top:4px;">Updated: ${timeStr}</div>
+                        ${photoHtml}
+                        <div style="font-size:10px; color:#64748b;">Reported: ${timeStr} by ${zone.created_by || `Brgy ${zone.barangay} Admin`}</div>
                     </div>
                 `;
                 shapeLayer.bindPopup(popupHtml);
@@ -5634,7 +5641,7 @@ document.addEventListener("click", (e) => {
         return;
     }
 
-    if (e.target.tagName === "IMG" && e.target.closest(".chat-message-bubble")) {
+    if (e.target.tagName === "IMG" && (e.target.closest(".chat-message-bubble") || e.target.classList.contains("flood-popup-photo"))) {
         const img = document.createElement("img");
         img.src = e.target.src;
         lightboxContainer.innerHTML = "";

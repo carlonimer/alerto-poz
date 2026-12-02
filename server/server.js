@@ -5469,7 +5469,6 @@ async function handleCreateBarangayFloodReport(req, res) {
         }
 
         const floodId = `FLOOD-${ts}`;
-        const incidentId = await generateUniqueTicketNumber();
         const resolvedDeviceId = device_id || `ALERTO-BRGY-${resolvedBarangay.toUpperCase().replace(/\s+/g, '-')}-01`;
 
         const savedFloodZone = {
@@ -5477,7 +5476,7 @@ async function handleCreateBarangayFloodReport(req, res) {
             barangay: resolvedBarangay,
             device_id: resolvedDeviceId,
             trigger_event_id: trigger_event_id || null,
-            incident_id: incidentId,
+            incident_id: null,
             shape_type: resolvedShapeType,
             coordinates: validCoords,
             geojson: computedGeoJSON,
@@ -5498,6 +5497,7 @@ async function handleCreateBarangayFloodReport(req, res) {
         };
 
         // Immediately create barangay-scoped flood notification for Kabarangay (no MDRRMO approval needed)
+        // Flood polygons are stored in flood_zones & shown on maps + Barangay Flood Reports — NOT added to Active Incident Logs.
         const autoNotification = {
             id: `BN-FLOOD-${ts}`,
             barangay: resolvedBarangay,
@@ -5510,27 +5510,6 @@ async function handleCreateBarangayFloodReport(req, res) {
             center_lng: centerLng,
             created_at: ts
         };
-
-        // Create corresponding MDRRMO incident record so MDRRMO sees all flooded barangays (NO automatic responder dispatch)
-        const createdIncident = {
-            id: incidentId,
-            category: 'report',
-            details: `[BARANGAY FLOOD ALERT - ${sevKey.toUpperCase()}] ${locText}: ${descText}`,
-            lat: centerLat,
-            lng: centerLng,
-            reporter: officialName,
-            reporterPhone: resolvedDeviceId,
-            media: photo_url ? [photo_url] : [],
-            createdAt: ts,
-            networkReceivedAt: ts,
-            barangay: resolvedBarangay,
-            address: locText,
-            status: 'pending',
-            assignedUnit: null,
-            assigned_agency: 'MDRRMO'
-        };
-
-        await addIncident(createdIncident);
 
         if (useMySQL && pool) {
             await pool.query(
@@ -5632,15 +5611,13 @@ async function handleCreateBarangayFloodReport(req, res) {
             floodZone: savedFloodZone,
             flood_zones: dbState.flood_zones || []
         });
-        io.emit('new-incident-alert', createdIncident);
         io.emit('init-state', dbState);
 
         res.json({
             success: true,
             floodZone: savedFloodZone,
             floodReport: savedFloodZone,
-            notification: autoNotification,
-            incident: createdIncident
+            notification: autoNotification
         });
     } catch (e) {
         console.error("Barangay flood report submission error:", e);

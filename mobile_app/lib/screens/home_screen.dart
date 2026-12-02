@@ -997,16 +997,125 @@ class _HomeScreenState extends State<HomeScreen>
     return polys;
   }
 
+  Widget? _buildFloodPhotoWidget(String? rawPhotoUrl, {double maxHeight = 160}) {
+    if (rawPhotoUrl == null || rawPhotoUrl.trim().isEmpty) return null;
+    final trimmed = rawPhotoUrl.trim();
+
+    Widget imgWidget;
+    if (trimmed.startsWith('data:image')) {
+      final commaIdx = trimmed.indexOf(',');
+      if (commaIdx == -1) return null;
+      try {
+        final bytes = base64Decode(trimmed.substring(commaIdx + 1));
+        imgWidget = Image.memory(
+          bytes,
+          height: maxHeight,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        );
+      } catch (_) {
+        return null;
+      }
+    } else {
+      final resolvedUrl = trimmed.startsWith('http')
+          ? trimmed
+          : '${ApiService.baseUrl}${trimmed.startsWith('/') ? '' : '/'}$trimmed';
+      imgWidget = Image.network(
+        resolvedUrl,
+        height: maxHeight,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+      );
+    }
+
+    return GestureDetector(
+      onTap: () {
+        showDialog(
+          context: context,
+          builder: (_) => Dialog(
+            backgroundColor: Colors.black,
+            insetPadding: const EdgeInsets.all(16),
+            child: Stack(
+              children: [
+                InteractiveViewer(
+                  child: Center(
+                    child: trimmed.startsWith('data:image')
+                        ? Image.memory(base64Decode(trimmed.substring(trimmed.indexOf(',') + 1)), fit: BoxFit.contain)
+                        : Image.network(
+                            trimmed.startsWith('http')
+                                ? trimmed
+                                : '${ApiService.baseUrl}${trimmed.startsWith('/') ? '' : '/'}$trimmed',
+                            fit: BoxFit.contain,
+                          ),
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: IconButton(
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: imgWidget,
+      ),
+    );
+  }
+
+  String _formatFloodTimestamp(dynamic rawTs) {
+    DateTime? dt;
+    if (rawTs is num) {
+      dt = DateTime.fromMillisecondsSinceEpoch(rawTs.toInt()).toLocal();
+    } else if (rawTs is String) {
+      final asInt = int.tryParse(rawTs);
+      if (asInt != null) {
+        dt = DateTime.fromMillisecondsSinceEpoch(asInt).toLocal();
+      } else {
+        dt = DateTime.tryParse(rawTs)?.toLocal();
+      }
+    }
+    dt ??= DateTime.now();
+    final hour12 = dt.hour == 0 ? 12 : (dt.hour > 12 ? dt.hour - 12 : dt.hour);
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    final min = dt.minute.toString().padLeft(2, '0');
+    final sec = dt.second.toString().padLeft(2, '0');
+    return '${dt.month}/${dt.day}/${dt.year}, $hour12:$min:$sec $ampm';
+  }
+
   void _showFloodZoneSheet(Map<String, dynamic> zone) {
     final sevColor = _getFloodSeverityColor(zone['severity']?.toString());
     final sevLabel = _getFloodSeverityLabel(zone['severity']?.toString());
+    final statusText = (zone['status']?.toString().trim().isNotEmpty ?? false)
+        ? zone['status'].toString()
+        : 'Active';
+    final brgyName = zone['barangay']?.toString() ?? '';
+    final locLabel = (zone['location_label']?.toString().trim().isNotEmpty ?? false)
+        ? zone['location_label'].toString()
+        : 'Barangay $brgyName';
+    final descText = (zone['description']?.toString().trim().isNotEmpty ?? false)
+        ? zone['description'].toString()
+        : 'Iwasan ang binabahang lugar.';
+    final reportedBy = (zone['created_by']?.toString().trim().isNotEmpty ?? false)
+        ? zone['created_by'].toString()
+        : 'Brgy $brgyName Admin';
+    final reportedAt = _formatFloodTimestamp(zone['created_at']);
+    final photoWidget = _buildFloodPhotoWidget(zone['photo_url']?.toString());
+
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(24),
+      builder: (_) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1021,49 +1130,87 @@ class _HomeScreenState extends State<HomeScreen>
                 ),
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: sevColor.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(Icons.flood_rounded, color: sevColor, size: 26),
-                ),
-                const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'FLOOD ALERT — Brgy. ${zone['barangay'] ?? ''}',
-                        style: GoogleFonts.outfit(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 16,
-                          color: sevColor,
-                        ),
-                      ),
-                      Text(
-                        sevLabel,
-                        style: GoogleFonts.outfit(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.grey[700],
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    '🌊 FLOOD POLYGON: Brgy. $brgyName',
+                    style: GoogleFonts.outfit(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 17,
+                      color: sevColor,
+                    ),
                   ),
+                ),
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  icon: Icon(Icons.close_rounded, color: Colors.grey[600], size: 22),
+                  onPressed: () => Navigator.pop(context),
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-            _infoRow(Icons.location_on_rounded, zone['location_label']?.toString() ?? 'Barangay ${zone['barangay'] ?? ''}'),
-            if (zone['description'] != null && zone['description'].toString().isNotEmpty)
-              _infoRow(Icons.info_outline_rounded, zone['description'].toString()),
-            _infoRow(Icons.verified_user_outlined, 'Reported by: ${zone['created_by'] ?? 'Barangay Official'}'),
-            const SizedBox(height: 16),
+            const SizedBox(height: 6),
+            Text(
+              '📍 $locLabel',
+              style: GoogleFonts.outfit(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: const Color(0xFF1E293B),
+              ),
+            ),
+            const SizedBox(height: 6),
+            RichText(
+              text: TextSpan(
+                style: GoogleFonts.outfit(fontSize: 13, color: const Color(0xFF475569)),
+                children: [
+                  const TextSpan(text: 'Severity: ', style: TextStyle(fontWeight: FontWeight.w700)),
+                  TextSpan(text: sevLabel),
+                ],
+              ),
+            ),
+            const SizedBox(height: 4),
+            RichText(
+              text: TextSpan(
+                style: GoogleFonts.outfit(fontSize: 13, color: const Color(0xFF475569)),
+                children: [
+                  const TextSpan(text: 'Status: ', style: TextStyle(fontWeight: FontWeight.w700)),
+                  TextSpan(text: statusText),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(8),
+                border: Border(left: BorderSide(color: sevColor, width: 3.5)),
+              ),
+              child: Text(
+                descText,
+                style: GoogleFonts.outfit(
+                  fontSize: 13.5,
+                  color: const Color(0xFF334155),
+                ),
+              ),
+            ),
+            if (photoWidget != null) ...[
+              const SizedBox(height: 10),
+              photoWidget,
+            ],
+            const SizedBox(height: 10),
+            Text(
+              'Reported: $reportedAt by $reportedBy',
+              style: GoogleFonts.outfit(
+                fontSize: 11.5,
+                color: const Color(0xFF64748B),
+              ),
+            ),
+            const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
