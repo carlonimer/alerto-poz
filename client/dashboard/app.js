@@ -227,23 +227,25 @@ class CommandDashboard {
         this.unitSelector = document.getElementById("responder-unit-selector");
         this.vehicleSelector = document.getElementById("vehicle-selector");
         this.dispatchBtn = document.getElementById("dispatch-submit");
+        const unitGroupEl = document.getElementById("dispatch-unit-group") || (this.unitSelector ? this.unitSelector.closest('.form-group') : null);
+        const vehicleGroupEl = document.getElementById("dispatch-vehicle-group") || (this.vehicleSelector ? this.vehicleSelector.closest('.form-group') : null);
         if (this.user && this.user.type === 'barangay_admin') {
-            if (this.unitSelector) {
-                const unitGroup = this.unitSelector.closest('.form-group');
-                if (unitGroup) unitGroup.style.display = 'none';
+            if (unitGroupEl) {
+                unitGroupEl.classList.add("hidden");
+                unitGroupEl.style.setProperty("display", "none", "important");
             }
-            if (this.vehicleSelector) {
-                const vehicleGroup = this.vehicleSelector.closest('.form-group');
-                if (vehicleGroup) vehicleGroup.style.display = '';
+            if (vehicleGroupEl) {
+                vehicleGroupEl.classList.remove("hidden");
+                vehicleGroupEl.style.display = '';
             }
         } else {
-            if (this.unitSelector) {
-                const unitGroup = this.unitSelector.closest('.form-group');
-                if (unitGroup) unitGroup.style.display = '';
+            if (unitGroupEl) {
+                unitGroupEl.classList.remove("hidden");
+                unitGroupEl.style.display = '';
             }
-            if (this.vehicleSelector) {
-                const vehicleGroup = this.vehicleSelector.closest('.form-group');
-                if (vehicleGroup) vehicleGroup.style.display = 'none';
+            if (vehicleGroupEl) {
+                vehicleGroupEl.classList.add("hidden");
+                vehicleGroupEl.style.setProperty("display", "none", "important");
             }
         }
         this.dispatchBtn.addEventListener("click", () => this.handleDispatch());
@@ -2213,12 +2215,9 @@ class CommandDashboard {
         if (!this.selectedIncident) return;
 
         const isBrgyAdmin = Boolean(this.user && this.user.type === 'barangay_admin');
-        if (isBrgyAdmin && ['resolved', 'closed', 'cancelled', 'canceled'].includes(String(this.selectedIncident.status || '').trim().toLowerCase())) {
-            alert("This report is already resolved or cancelled and can no longer be managed.");
-            return;
-        }
         const normalizeBrgy = (val) => String(val || '').trim().replace(/^(barangay|brgy\.?)\s+/i, '').trim().toLowerCase();
-        const unitGroup = this.unitSelector ? this.unitSelector.closest('.form-group') : null;
+        const unitGroup = document.getElementById("dispatch-unit-group") || (this.unitSelector ? this.unitSelector.closest('.form-group') : null);
+        const vehicleGroup = document.getElementById("dispatch-vehicle-group") || (this.vehicleSelector ? this.vehicleSelector.closest('.form-group') : null);
 
         if (isBrgyAdmin) {
             const statusOptions = [
@@ -2243,7 +2242,14 @@ class CommandDashboard {
         // BARANGAY ACCOUNT ONLY: Hide municipal Personnel/Unit responders and restrict selection strictly
         // to THIS barangay's own Available rescue vehicles from their Rescue Vehicles tab.
         if (isBrgyAdmin) {
-            if (unitGroup) unitGroup.style.display = 'none';
+            if (unitGroup) {
+                unitGroup.classList.add("hidden");
+                unitGroup.style.setProperty("display", "none", "important");
+            }
+            if (vehicleGroup) {
+                vehicleGroup.classList.remove("hidden");
+                vehicleGroup.style.display = '';
+            }
             this.unitSelector.value = '';
             this.unitSelector.disabled = true;
 
@@ -2295,9 +2301,14 @@ class CommandDashboard {
         }
 
         // MDRRMO / BFP / PNP / Authority accounts use Responders (Personnel/Unit) only — hide Rescue Vehicles selector
-        if (unitGroup) unitGroup.style.display = '';
-        const vehicleGroup = this.vehicleSelector ? this.vehicleSelector.closest('.form-group') : null;
-        if (vehicleGroup) vehicleGroup.style.display = 'none';
+        if (unitGroup) {
+            unitGroup.classList.remove("hidden");
+            unitGroup.style.display = '';
+        }
+        if (vehicleGroup) {
+            vehicleGroup.classList.add("hidden");
+            vehicleGroup.style.setProperty("display", "none", "important");
+        }
         this.vehicleSelector.value = '';
         this.vehicleSelector.disabled = true;
 
@@ -6315,12 +6326,17 @@ function initAuthGateway() {
                 if (data.user.type === 'pnp_admin') dashSub.textContent = "PNP Emergency Panel";
                 if (data.user.type === 'barangay_admin') {
                     dashSub.textContent = `Barangay ${data.user.barangay} Panel`;
-                    // Hide Responders and Broadcasts tab; show Barangay Rescue Vehicles tab
+                    // Hide Responders, Broadcasts tab, and Assign Personnel/Unit; show Barangay Rescue Vehicles tab
                     const respondersTab = document.querySelector(".nav-btn[data-tab='responders']");
                     const broadcastTab = document.getElementById("nav-btn-broadcast");
                     const rescueVehiclesTab = document.getElementById("nav-btn-rescue-vehicles");
+                    const unitGroupOnLogin = document.getElementById("dispatch-unit-group");
                     if (respondersTab) respondersTab.style.display = 'none';
                     if (broadcastTab) broadcastTab.style.display = 'none';
+                    if (unitGroupOnLogin) {
+                        unitGroupOnLogin.classList.add("hidden");
+                        unitGroupOnLogin.style.setProperty("display", "none", "important");
+                    }
                     if (rescueVehiclesTab) {
                         rescueVehiclesTab.classList.remove("hidden");
                         rescueVehiclesTab.style.display = '';
