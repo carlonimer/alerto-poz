@@ -13,7 +13,7 @@
 
 // 1. WIFI CREDENTIALS:
 const char* ssid = "pusong bato";
-const char* password = "Ryzenn17";
+const char* password = "Ryzenn999";
 
 // 2. AUTHENTICATED DEVICE CREDENTIALS & ASSIGNED BARANGAY:
 const char* deviceId = "ALERTO-BRGY-BUNEG-01";
@@ -61,14 +61,24 @@ void setup() {
   Serial.print("Assigned Barangay: ");
   Serial.println(assignedBarangay);
 
+  // Print exact Wi-Fi disconnect reason codes for easy debugging
+  WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+    uint8_t reason = info.wifi_sta_disconnected.reason;
+    Serial.print("\n[WIFI DISCONNECT] Reason code = ");
+    Serial.print(reason);
+    if (reason == 15 || reason == 205) Serial.print(" (4-Way Handshake Timeout — check password or WPA2/WPA3)");
+    else if (reason == 202 || reason == 2 || reason == 204) Serial.print(" (Auth Fail — check password / switch hotspot to WPA2 Personal)");
+    else if (reason == 201) Serial.print(" (No AP Found)");
+    Serial.println();
+  }, WiFiEvent_t::ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+
   // Clean STA Wi-Fi init (fixes ESP32 Core 3.x/4.x & USB-C clone auth timeouts)
   WiFi.mode(WIFI_STA);
   WiFi.disconnect(true, true);
   delay(200);
   WiFi.setSleep(false);
-  WiFi.setTxPower(WIFI_POWER_15dBm);
 
-  // Scan visible 2.4GHz Wi-Fi networks so we can verify SSID visibility immediately
+  // Scan visible 2.4GHz Wi-Fi networks so we can verify SSID & encryption immediately
   Serial.println("Scanning 2.4GHz WiFi networks...");
   int n = WiFi.scanNetworks();
   bool targetFound = false;
@@ -86,6 +96,8 @@ void setup() {
       Serial.print(WiFi.RSSI(i));
       Serial.print(" dBm, Ch: ");
       Serial.print(WiFi.channel(i));
+      Serial.print(", Enc: ");
+      Serial.print(WiFi.encryptionType(i));
       Serial.println(")");
       if (foundSsid == String(ssid)) {
         targetFound = true;
@@ -101,6 +113,9 @@ void setup() {
   Serial.print("Connecting to WiFi: ");
   Serial.println(ssid);
   WiFi.begin(ssid, password);
+  // IMPORTANT: On ESP32 Core 3.x/4.x, setTxPower MUST be called AFTER WiFi.begin()
+  // Lowering TX power to 8.5 dBm fixes status=6 auth drops on USB-C ESP-32S clones
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
 
   int attempts = 0;
   while (WiFi.status() != WL_CONNECTED) {
@@ -114,6 +129,7 @@ void setup() {
       WiFi.disconnect();
       delay(200);
       WiFi.begin(ssid, password);
+      WiFi.setTxPower(WIFI_POWER_8_5dBm);
     }
   }
 
