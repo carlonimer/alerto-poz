@@ -1673,6 +1673,14 @@ class CommandDashboard {
         const inc = this.incidents.find(i => i.id === id) || (this.allIncidents || []).find(i => i.id === id);
         if (!inc) return;
 
+        // Barangay accounts cannot manage resolved, closed, or cancelled reports
+        if (this.user && this.user.type === 'barangay_admin') {
+            const st = String(inc.status || '').trim().toLowerCase();
+            if (['resolved', 'closed', 'cancelled', 'canceled'].includes(st)) {
+                return;
+            }
+        }
+
         this.selectedIncident = inc;
         this.showIncidentManagementPanels();
         
@@ -2205,6 +2213,10 @@ class CommandDashboard {
         if (!this.selectedIncident) return;
 
         const isBrgyAdmin = Boolean(this.user && this.user.type === 'barangay_admin');
+        if (isBrgyAdmin && ['resolved', 'closed', 'cancelled', 'canceled'].includes(String(this.selectedIncident.status || '').trim().toLowerCase())) {
+            alert("This report is already resolved or cancelled and can no longer be managed.");
+            return;
+        }
         const normalizeBrgy = (val) => String(val || '').trim().replace(/^(barangay|brgy\.?)\s+/i, '').trim().toLowerCase();
         const unitGroup = this.unitSelector ? this.unitSelector.closest('.form-group') : null;
 
@@ -2354,6 +2366,10 @@ class CommandDashboard {
         if (!this.selectedIncident) return;
 
         const isBrgyAdmin = Boolean(this.user && this.user.type === 'barangay_admin');
+        if (isBrgyAdmin && ['resolved', 'closed', 'cancelled', 'canceled'].includes(String(this.selectedIncident.status || '').trim().toLowerCase())) {
+            alert("This report is already resolved or cancelled and can no longer be managed.");
+            return;
+        }
         const normalizeBrgy = (val) => String(val || '').trim().replace(/^(barangay|brgy\.?)\s+/i, '').trim().toLowerCase();
         const unitId = isBrgyAdmin ? "" : this.unitSelector.value;
         const vehicleId = isBrgyAdmin ? this.vehicleSelector.value : "";
@@ -2646,7 +2662,8 @@ class CommandDashboard {
 
             const isBrgyAdmin = this.user && this.user.type === 'barangay_admin';
             const isAssistReq = this.isBarangayAssistanceIncident(inc);
-            const canAck = isBrgyAdmin && !isAssistReq && (stLower === 'pending' || stLower === 'new');
+            const isBrgyTerminal = ['resolved', 'closed', 'cancelled', 'canceled'].includes(stLower);
+            const canAck = isBrgyAdmin && !isAssistReq && !isBrgyTerminal && (stLower === 'pending' || stLower === 'new');
 
             html += `
                 <tr class="${inc.status === 'new' ? 'new-incident-row' : ''}">
@@ -2669,12 +2686,17 @@ class CommandDashboard {
                         ${inc.status === 'draft' ? 
                             `<i class="fa-regular fa-clock text-warning"></i> Drafting` : 
                             (inc.category === 'Hardware Emergency' ? `<span style="color: var(--text-muted); font-size: 11px;"><i class="fa-solid fa-microchip"></i> Hardware Log</span>` : 
-                            (isBrgyAdmin ? `
+                            (isBrgyAdmin ? (
+                                isBrgyTerminal ? (
+                                    (stLower === 'resolved' || stLower === 'closed')
+                                        ? `<span style="color: var(--success); font-weight: 500;"><i class="fa-solid fa-check"></i> ${stLower === 'closed' ? 'Closed' : 'Resolved'}</span>`
+                                        : `<span style="color: var(--danger); font-weight: 500;"><i class="fa-solid fa-ban"></i> Cancelled</span>`
+                                ) : `
                                 <div style="display:flex; gap:4px; align-items:center;">
                                     <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 11px; background-color: white; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer;" onclick="window.dashSelectIncident('${inc.id}')">${isAssistReq ? '<i class="fa-solid fa-comments"></i> Chat MDRRMO' : 'Manage'}</button>
                                     ${canAck ? `<button class="btn btn-primary" style="padding: 4px 8px; font-size: 11px; background-color: #059669; color: white; border: none; border-radius: 4px; cursor: pointer;" onclick="event.stopPropagation(); window.dashAcknowledgeIncident('${inc.id}')">Ack</button>` : ''}
                                 </div>
-                            ` : (inc.status !== 'resolved' && inc.status !== 'cancelled' ? 
+                            `) : (inc.status !== 'resolved' && inc.status !== 'cancelled' ? 
                                 `<button class="btn btn-secondary" style="padding: 4px 12px; font-size: 11px; background-color: white; border: 1px solid var(--border-color); border-radius: 4px; cursor: pointer;" onclick="window.dashSelectIncident('${inc.id}')">Manage</button>` : 
                                 (inc.status === 'resolved' ? `<span style="color: var(--success); font-weight: 500;"><i class="fa-solid fa-check"></i> Resolved</span>` : `<span style="color: var(--danger); font-weight: 500;"><i class="fa-solid fa-ban"></i> Cancelled</span>`)
                             )))
@@ -5049,6 +5071,10 @@ class CommandDashboard {
 
         tbody.innerHTML = list.map(r => {
             const timeStr = new Date(Number(r.created_at) || r.created_at || Date.now()).toLocaleString();
+            const linkedInc = r.incident_id ? ((this.incidents || []).find(i => String(i.id) === String(r.incident_id)) || (this.allIncidents || []).find(i => String(i.id) === String(r.incident_id))) : null;
+            const reqSt = String(r.status || '').trim().toLowerCase();
+            const incSt = String((linkedInc && linkedInc.status) || '').trim().toLowerCase();
+            const isClosedReq = ['resolved', 'closed', 'cancelled', 'canceled', 'rejected'].includes(reqSt) || ['resolved', 'closed', 'cancelled', 'canceled'].includes(incSt);
             return `
                 <tr>
                     <td style="font-size:11px;">${timeStr}</td>
@@ -5060,7 +5086,10 @@ class CommandDashboard {
                     <td><span class="status-pill" style="font-size:11px; font-weight:700;">${r.status || 'Pending'}</span></td>
                     <td style="font-size:11px; font-weight:600;">${r.assigned_responder || '<span style="color:var(--text-muted);">Awaiting MDRRMO</span>'}</td>
                     <td>
-                        ${r.incident_id ? `<button type="button" class="btn btn-primary" style="padding:5px 10px; font-size:11px; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;" onclick="window.dashOpenIncidentChat('${r.incident_id}')"><i class="fa-solid fa-comments"></i> Chat MDRRMO</button>` : '<span style="font-size:11px; color:var(--text-muted);">-</span>'}
+                        ${isClosedReq
+                            ? `<span style="font-size:11px; color:var(--text-muted); font-weight:600;">${(reqSt === 'resolved' || incSt === 'resolved' || reqSt === 'closed' || incSt === 'closed') ? '<i class="fa-solid fa-check"></i> Resolved' : '<i class="fa-solid fa-ban"></i> Cancelled'}</span>`
+                            : (r.incident_id ? `<button type="button" class="btn btn-primary" style="padding:5px 10px; font-size:11px; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;" onclick="window.dashOpenIncidentChat('${r.incident_id}')"><i class="fa-solid fa-comments"></i> Chat MDRRMO</button>` : '<span style="font-size:11px; color:var(--text-muted);">-</span>')
+                        }
                     </td>
                 </tr>
             `;
