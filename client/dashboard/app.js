@@ -2384,10 +2384,13 @@ class CommandDashboard {
         const normalizeBrgy = (val) => String(val || '').trim().replace(/^(barangay|brgy\.?)\s+/i, '').trim().toLowerCase();
         const unitId = isBrgyAdmin ? "" : this.unitSelector.value;
         const vehicleId = isBrgyAdmin ? this.vehicleSelector.value : "";
-        const status = this.statusSelector.value;
+        let status = this.statusSelector.value;
+        const statusLower = String(status || '').trim().toLowerCase();
+        const isTerminalTarget = ['resolved', 'closed', 'cancelled', 'canceled'].includes(statusLower);
 
         let selectedVehicleObj = null;
-        if (vehicleId) {
+        let isNewVehicleAssignment = false;
+        if (vehicleId && !isTerminalTarget) {
             selectedVehicleObj = (this.rescue_vehicles || []).find(v => String(v.id) === String(vehicleId));
             const alreadyAssigned = this.selectedIncident.assignedVehicle &&
                 (String(this.selectedIncident.assignedVehicle) === String(vehicleId) ||
@@ -2406,8 +2409,14 @@ class CommandDashboard {
             }
 
             if (selectedVehicleObj && !alreadyAssigned) {
-                const confirmed = confirm(`Confirm Rescue Vehicle Assignment:\n\nAssign "${selectedVehicleObj.name}" (${selectedVehicleObj.plate_number || selectedVehicleObj.number} — Brgy. ${selectedVehicleObj.barangay}) to Incident ${this.selectedIncident.id}?\n\nIts status will be updated to On Duty.`);
+                const confirmed = confirm(`Confirm Rescue Vehicle Assignment:\n\nAssign "${selectedVehicleObj.name}" (${selectedVehicleObj.plate_number || selectedVehicleObj.number} — Brgy. ${selectedVehicleObj.barangay}) to Incident ${this.selectedIncident.id}?\n\nIncident status will be set to Responding / Dispatching and the vehicle status will be updated to On Duty.`);
                 if (!confirmed) return;
+                isNewVehicleAssignment = true;
+                // Automatically advance Pending/Acknowledged to Responding / Dispatching when dispatching a rescue vehicle
+                if (isBrgyAdmin && ['pending', 'acknowledged', 'new', ''].includes(statusLower)) {
+                    status = 'dispatching';
+                    this.statusSelector.value = 'dispatching';
+                }
             }
         }
 
@@ -2418,7 +2427,7 @@ class CommandDashboard {
         
         try {
             const token = this.getAuthToken();
-            if (selectedVehicleObj && String(selectedVehicleObj.status).toLowerCase() === 'available') {
+            if (!isTerminalTarget && isNewVehicleAssignment && selectedVehicleObj && String(selectedVehicleObj.status).toLowerCase() === 'available') {
                 const assignRes = await fetch(`/api/rescue-vehicles/${selectedVehicleObj.id}/assign`, {
                     method: 'POST',
                     headers: {
@@ -2439,21 +2448,22 @@ class CommandDashboard {
                 }
             }
 
-            const vehicleLabel = selectedVehicleObj
+            const vehicleLabel = (!isTerminalTarget && selectedVehicleObj)
                 ? `${selectedVehicleObj.name} (${selectedVehicleObj.plate_number || selectedVehicleObj.number}) - Brgy. ${selectedVehicleObj.barangay}`
-                : (vehicleId || null);
+                : (isTerminalTarget ? (this.selectedIncident.assignedVehicle || null) : (vehicleId || null));
 
             const payload = {
                 status: status,
                 assignedUnit: unitId,
                 assignedVehicle: vehicleLabel,
+                assignedVehicleId: (!isTerminalTarget && selectedVehicleObj) ? selectedVehicleObj.id : null,
                 updatedBy: this.user ? (this.user.name || (this.user.type === 'barangay_admin' ? `Barangay ${this.user.barangay} Official` : 'Command Center')) : 'Command Center'
             };
             
             if (status === 'dispatching' && (unitId || (isBrgyAdmin && vehicleLabel))) {
                 payload.responseProgress = 'en_route';
-            } else if (status === 'resolved' || status === 'closed') {
-                payload.responseProgress = null; // Clear on resolve
+            } else if (isTerminalTarget) {
+                payload.responseProgress = null; // Clear on resolve/close/cancel
                 if (this.gpsStreams && this.gpsStreams[this.selectedIncident.id]) {
                     clearInterval(this.gpsStreams[this.selectedIncident.id]);
                     delete this.gpsStreams[this.selectedIncident.id];
@@ -2469,7 +2479,7 @@ class CommandDashboard {
             if (this.user && this.user.type === 'barangay_admin' && res.ok) {
                 this.selectedIncident.status = status;
                 if (unitId) this.selectedIncident.assignedUnit = unitId;
-                if (vehicleLabel) this.selectedIncident.assignedVehicle = vehicleLabel;
+                this.selectedIncident.assignedVehicle = vehicleLabel;
                 await this.loadRescueVehicles();
 
                 const statusLabelMap = {
@@ -2481,9 +2491,12 @@ class CommandDashboard {
                     cancelled: 'Cancelled'
                 };
                 const statusLabel = statusLabelMap[(status || '').toLowerCase()] || status;
-                await this.postAutomatedOfficialMessage(`[Status Update] Emergency report status updated to "${statusLabel}" by Barangay ${this.user.barangay} Officials.`);
+                const vehicleNote = (!isTerminalTarget && selectedVehicleObj)
+                    ? ` Rescue Vehicle "${selectedVehicleObj.name}" (${selectedVehicleObj.plate_number || selectedVehicleObj.number}) assigned.`
+                    : (isTerminalTarget ? ` Assigned rescue vehicle returned to Available.` : '');
+                await this.postAutomatedOfficialMessage(`[Status Update] Emergency report status updated to "${statusLabel}" by Barangay ${this.user.barangay} Officials.${vehicleNote}`);
 
-                if (['resolved', 'closed', 'cancelled'].includes((status || '').toLowerCase())) {
+                if (['resolved', 'closed', 'cancelled', 'canceled'].includes((status || '').toLowerCase())) {
                     this.deselectIncident();
                 } else {
                     this.selectIncidentForDispatch(this.selectedIncident.id);
@@ -2491,7 +2504,7 @@ class CommandDashboard {
                 this.renderLogsTable();
                 this.renderHistoryRecords();
                 this.updateAnalytics();
-            } else if (res.ok && ['resolved', 'closed', 'cancelled'].includes((status || '').toLowerCase())) {
+            } else if (res.ok && ['resolved', 'closed', 'cancelled', 'canceled'].includes((status || '').toLowerCase())) {
                 this.deselectIncident();
             }
 

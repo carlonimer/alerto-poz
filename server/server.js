@@ -6259,9 +6259,82 @@ app.post('/api/incidents/:id/messages', (req, res, next) => {
 });
 // -----------------------------
 
+async function releaseVehiclesForIncident(incidentId, vehicleRef = null, actorName = 'System', remarks = 'Incident closed/resolved — vehicle returned to Available') {
+    const ts = Date.now();
+    const released = [];
+    const matchesRef = (v) => {
+        if (!v) return false;
+        if (incidentId && v.current_incident_id && String(v.current_incident_id) === String(incidentId)) return true;
+        if (vehicleRef) {
+            const refStr = String(vehicleRef).trim();
+            if (String(v.id) === refStr) return true;
+            if (v.name && (refStr === String(v.name) || refStr.startsWith(`${v.name} (`))) return true;
+        }
+        return false;
+    };
+
+    if (useMySQL && pool) {
+        const [rows] = await pool.query("SELECT * FROM rescue_vehicles WHERE is_active = 1 OR is_active IS NULL");
+        const toRelease = rows.map(normalizeVehicleRecord).filter(v => matchesRef(v) && (v.status !== 'Available' || v.current_incident_id));
+        for (const v of toRelease) {
+            await pool.query(
+                "UPDATE rescue_vehicles SET status = 'Available', current_incident_id = NULL, updated_at = ? WHERE id = ?",
+                [ts, v.id]
+            );
+            await recordVehicleAssignmentEvent({
+                vehicle_id: v.id,
+                vehicle_name: v.name,
+                plate_number: v.plate_number,
+                barangay: v.barangay,
+                incident_id: incidentId || v.current_incident_id || null,
+                action: 'Returned',
+                previous_status: v.status,
+                new_status: 'Available',
+                assigned_by: actorName,
+                remarks
+            });
+            released.push(v);
+        }
+    } else {
+        const db = JSON.parse(fs.readFileSync(JSON_DB_FILE, 'utf8'));
+        let changed = false;
+        for (const rawV of (db.rescue_vehicles || [])) {
+            const v = normalizeVehicleRecord(rawV);
+            if (matchesRef(v) && (v.status !== 'Available' || rawV.current_incident_id)) {
+                const prevStatus = v.status;
+                rawV.status = 'Available';
+                rawV.current_incident_id = null;
+                rawV.updated_at = ts;
+                changed = true;
+                released.push(v);
+                await recordVehicleAssignmentEvent({
+                    vehicle_id: v.id,
+                    vehicle_name: v.name,
+                    plate_number: v.plate_number,
+                    barangay: v.barangay,
+                    incident_id: incidentId || v.current_incident_id || null,
+                    action: 'Returned',
+                    previous_status: prevStatus,
+                    new_status: 'Available',
+                    assigned_by: actorName,
+                    remarks
+                });
+            }
+        }
+        if (changed) {
+            fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
+        }
+    }
+    return released;
+}
+
 app.put('/api/incidents/:id', async (req, res) => {
     try {
-        const { status, assignedUnit, assignedVehicle, assignedResponders, resolutionDate, notes, responseProgress } = req.body;
+        const { status, assignedUnit, assignedVehicle, assignedVehicleId, assignedResponders, resolutionDate, notes, responseProgress } = req.body;
+        const actorName = req.body.updatedBy || 'Barangay Official';
+        const normStatus = String(status || '').trim().toLowerCase();
+        const isTerminalStatus = ['resolved', 'cancelled', 'canceled', 'closed'].includes(normStatus);
+
         if (useMySQL) {
             const [oldIncRows] = await pool.query("SELECT * FROM incidents WHERE id=?", [req.params.id]);
             if (oldIncRows.length === 0) {
@@ -6283,28 +6356,45 @@ app.put('/api/incidents/:id', async (req, res) => {
                 [finalStatus, finalAssignedUnit, finalAssignedVehicle, finalAssignedResponders, finalResolutionDate, finalNotes, finalResponseProgress, req.params.id]);
             
             if (finalStatus !== oldInc.status) {
-                await recordIncidentEvent(req.params.id, req.params.id, `Status updated to ${finalStatus}`, oldInc.status, finalStatus, req.body.updatedBy || 'Barangay Official');
+                await recordIncidentEvent(req.params.id, req.params.id, `Status updated to ${finalStatus}`, oldInc.status, finalStatus, actorName);
             }
             
             if (oldUnit && oldUnit !== finalAssignedUnit) {
                 await pool.query("UPDATE responders SET status='available', lat = COALESCE(base_lat, lat), lng = COALESCE(base_lng, lng) WHERE id=?", [oldUnit]);
             }
-            if (oldVehicle && oldVehicle !== finalAssignedVehicle) {
-                await pool.query("UPDATE rescue_vehicles SET status='Available', current_incident_id=NULL WHERE id=? OR name=?", [oldVehicle, oldVehicle]);
-            }
-            
-            if (finalStatus === 'resolved' || finalStatus === 'cancelled' || finalStatus === 'closed') {
-                if (finalAssignedVehicle) await pool.query("UPDATE rescue_vehicles SET status='Available', current_incident_id=NULL WHERE id=? OR name=?", [finalAssignedVehicle, finalAssignedVehicle]);
+
+            let vehiclesChanged = false;
+            if (isTerminalStatus) {
+                const released = await releaseVehiclesForIncident(req.params.id, finalAssignedVehicle || oldVehicle, actorName, `Incident ${finalStatus} — vehicle automatically returned to Available`);
+                if (released.length > 0) vehiclesChanged = true;
                 if (finalAssignedUnit) await pool.query("UPDATE responders SET status='available', lat = COALESCE(base_lat, lat), lng = COALESCE(base_lng, lng) WHERE id=?", [finalAssignedUnit]);
             } else {
+                if (oldVehicle && oldVehicle !== finalAssignedVehicle) {
+                    const released = await releaseVehiclesForIncident(req.params.id, oldVehicle, actorName, 'Vehicle unassigned from incident');
+                    if (released.length > 0) vehiclesChanged = true;
+                }
                 if (finalAssignedUnit) await pool.query("UPDATE responders SET status='busy' WHERE id=?", [finalAssignedUnit]);
-                if (finalAssignedVehicle) {
-                    await pool.query("UPDATE rescue_vehicles SET status='On Duty', current_incident_id=? WHERE id=? OR name=?", [req.params.id, finalAssignedVehicle, finalAssignedVehicle]);
+                if (finalAssignedVehicle || assignedVehicleId) {
+                    if (assignedVehicleId) {
+                        await pool.query("UPDATE rescue_vehicles SET status='On Duty', current_incident_id=? WHERE id=?", [req.params.id, Number(assignedVehicleId)]);
+                        vehiclesChanged = true;
+                    } else {
+                        await pool.query("UPDATE rescue_vehicles SET status='On Duty', current_incident_id=? WHERE id=? OR name=?", [req.params.id, finalAssignedVehicle, finalAssignedVehicle]);
+                        vehiclesChanged = true;
+                    }
                 }
             }
             
             const dbState = await getDBState();
             io.emit('init-state', dbState);
+            if (vehiclesChanged) {
+                io.emit('vehicle_updated', dbState.rescue_vehicles);
+                io.emit('rescue-vehicles-updated', {
+                    action: isTerminalStatus ? 'returned' : 'updated',
+                    rescue_vehicles: dbState.rescue_vehicles,
+                    rescue_vehicle_assignments: dbState.rescue_vehicle_assignments
+                });
+            }
             const updated = dbState.incidents.find(i => i.id === req.params.id);
             if (updated) {
                 io.emit('incident_status_changed', updated);
@@ -6334,12 +6424,7 @@ app.put('/api/incidents/:id', async (req, res) => {
                         r.lng = r.base_lng !== undefined ? r.base_lng : r.lng;
                     }
                 }
-                if (oldVehicle && oldVehicle !== assignedVehicle) {
-                    const v = db.rescue_vehicles.find(v => v.id === oldVehicle || v.name === oldVehicle);
-                    if (v) v.status = 'Available';
-                }
-                
-                if (status === 'resolved' || status === 'cancelled' || status === 'closed') {
+                if (isTerminalStatus) {
                     if (incident.assignedUnit) {
                         const r = db.responders.find(r => r.id === incident.assignedUnit);
                         if (r) {
@@ -6348,23 +6433,34 @@ app.put('/api/incidents/:id', async (req, res) => {
                             r.lng = r.base_lng !== undefined ? r.base_lng : r.lng;
                         }
                     }
-                    if (incident.assignedVehicle) {
-                        const v = db.rescue_vehicles.find(v => v.id === incident.assignedVehicle || v.name === incident.assignedVehicle);
-                        if (v) v.status = 'Available';
-                    }
                 } else {
                     if (incident.assignedUnit) {
                         const r = db.responders.find(r => r.id === incident.assignedUnit);
                         if (r) r.status = 'busy';
                     }
-                    if (incident.assignedVehicle && status === 'dispatching' && responseProgress === 'en_route') {
-                        const v = db.rescue_vehicles.find(v => v.id === incident.assignedVehicle || v.name === incident.assignedVehicle);
-                        if (v) v.status = 'Assigned';
-                    }
                 }
                 
                 fs.writeFileSync(JSON_DB_FILE, JSON.stringify(db, null, 4));
-                io.emit('init-state', db);
+
+                let vehiclesChanged = false;
+                if (isTerminalStatus) {
+                    const released = await releaseVehiclesForIncident(req.params.id, incident.assignedVehicle || oldVehicle, actorName, `Incident ${status} — vehicle automatically returned to Available`);
+                    if (released.length > 0) vehiclesChanged = true;
+                } else if (oldVehicle && oldVehicle !== assignedVehicle) {
+                    const released = await releaseVehiclesForIncident(req.params.id, oldVehicle, actorName, 'Vehicle unassigned from incident');
+                    if (released.length > 0) vehiclesChanged = true;
+                }
+
+                const freshState = await getDBState();
+                io.emit('init-state', freshState);
+                if (vehiclesChanged) {
+                    io.emit('vehicle_updated', freshState.rescue_vehicles);
+                    io.emit('rescue-vehicles-updated', {
+                        action: isTerminalStatus ? 'returned' : 'updated',
+                        rescue_vehicles: freshState.rescue_vehicles,
+                        rescue_vehicle_assignments: freshState.rescue_vehicle_assignments
+                    });
+                }
                 io.emit('incident_status_changed', incident);
                 io.emit('incident-updated', incident);
                 res.json({ success: true });
@@ -6425,9 +6521,7 @@ app.post('/api/incidents/:id/cancel', async (req, res) => {
             // Cancel it
             await pool.query("UPDATE incidents SET status='cancelled' WHERE id=?", [incidentId]);
             
-            if (incident.assignedVehicle) {
-                await pool.query("UPDATE rescue_vehicles SET status='Available' WHERE id=? OR name=?", [incident.assignedVehicle, incident.assignedVehicle]);
-            }
+            const releasedVehicles = await releaseVehiclesForIncident(incidentId, incident.assignedVehicle, 'Citizen App', 'Incident cancelled by citizen — vehicle returned to Available');
             if (incident.assignedUnit) {
                 await pool.query("UPDATE responders SET status='available' WHERE id=?", [incident.assignedUnit]);
             }
@@ -6438,6 +6532,14 @@ app.post('/api/incidents/:id/cancel', async (req, res) => {
 
             const dbState = await getDBState();
             io.emit('init-state', dbState);
+            if (releasedVehicles.length > 0) {
+                io.emit('vehicle_updated', dbState.rescue_vehicles);
+                io.emit('rescue-vehicles-updated', {
+                    action: 'returned',
+                    rescue_vehicles: dbState.rescue_vehicles,
+                    rescue_vehicle_assignments: dbState.rescue_vehicle_assignments
+                });
+            }
             const updated = dbState.incidents.find(i => i.id === incidentId);
             if (updated) {
                 io.emit('incident_status_changed', updated);
