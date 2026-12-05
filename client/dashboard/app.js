@@ -227,9 +227,24 @@ class CommandDashboard {
         this.unitSelector = document.getElementById("responder-unit-selector");
         this.vehicleSelector = document.getElementById("vehicle-selector");
         this.dispatchBtn = document.getElementById("dispatch-submit");
-        if (this.unitSelector && this.user && this.user.type === 'barangay_admin') {
-            const unitGroup = this.unitSelector.closest('.form-group');
-            if (unitGroup) unitGroup.style.display = 'none';
+        if (this.user && this.user.type === 'barangay_admin') {
+            if (this.unitSelector) {
+                const unitGroup = this.unitSelector.closest('.form-group');
+                if (unitGroup) unitGroup.style.display = 'none';
+            }
+            if (this.vehicleSelector) {
+                const vehicleGroup = this.vehicleSelector.closest('.form-group');
+                if (vehicleGroup) vehicleGroup.style.display = '';
+            }
+        } else {
+            if (this.unitSelector) {
+                const unitGroup = this.unitSelector.closest('.form-group');
+                if (unitGroup) unitGroup.style.display = '';
+            }
+            if (this.vehicleSelector) {
+                const vehicleGroup = this.vehicleSelector.closest('.form-group');
+                if (vehicleGroup) vehicleGroup.style.display = 'none';
+            }
         }
         this.dispatchBtn.addEventListener("click", () => this.handleDispatch());
 
@@ -2267,8 +2282,12 @@ class CommandDashboard {
             return;
         }
 
-        // MDRRMO / BFP / PNP / Authority accounts keep full personnel/unit + vehicle dispatch selectors
+        // MDRRMO / BFP / PNP / Authority accounts use Responders (Personnel/Unit) only — hide Rescue Vehicles selector
         if (unitGroup) unitGroup.style.display = '';
+        const vehicleGroup = this.vehicleSelector ? this.vehicleSelector.closest('.form-group') : null;
+        if (vehicleGroup) vehicleGroup.style.display = 'none';
+        this.vehicleSelector.value = '';
+        this.vehicleSelector.disabled = true;
 
         const availableUnits = this.responders.filter(r => r.status === 'available');
         
@@ -2324,38 +2343,10 @@ class CommandDashboard {
         if (recommendedGroup.children.length > 0) this.unitSelector.appendChild(recommendedGroup);
         if (otherGroup.children.length > 0) this.unitSelector.appendChild(otherGroup);
         
-        const availableVehicles = (this.rescue_vehicles || []).filter(v => {
-            if (!v || (v.is_active !== undefined && Number(v.is_active) === 0)) return false;
-            return String(v.status || '').toLowerCase() === 'available';
-        });
-        availableVehicles.forEach(v => {
-            const opt = document.createElement("option");
-            opt.value = v.id;
-            const plate = v.plate_number || v.number || 'NO-PLATE';
-            const brgyLabel = v.barangay ? ` - Brgy. ${v.barangay}` : '';
-            opt.textContent = `${v.name} (${plate})${brgyLabel}`;
-            this.vehicleSelector.appendChild(opt);
-        });
-
         if (this.selectedIncident.assignedUnit) this.unitSelector.value = this.selectedIncident.assignedUnit;
-        if (this.selectedIncident.assignedVehicle) {
-            const matchedV = (this.rescue_vehicles || []).find(v =>
-                String(v.id) === String(this.selectedIncident.assignedVehicle) ||
-                String(this.selectedIncident.assignedVehicle).includes(v.name)
-            );
-            if (matchedV) {
-                if (!Array.from(this.vehicleSelector.options).some(o => String(o.value) === String(matchedV.id))) {
-                    const opt = document.createElement("option");
-                    opt.value = matchedV.id;
-                    opt.textContent = `${matchedV.name} (${matchedV.plate_number || matchedV.number}) [Currently Assigned]`;
-                    this.vehicleSelector.appendChild(opt);
-                }
-                this.vehicleSelector.value = matchedV.id;
-            }
-        }
 
         this.unitSelector.disabled = false;
-        this.vehicleSelector.disabled = false;
+        this.vehicleSelector.disabled = true;
         this.dispatchBtn.disabled = false;
     }
 
@@ -2365,7 +2356,7 @@ class CommandDashboard {
         const isBrgyAdmin = Boolean(this.user && this.user.type === 'barangay_admin');
         const normalizeBrgy = (val) => String(val || '').trim().replace(/^(barangay|brgy\.?)\s+/i, '').trim().toLowerCase();
         const unitId = isBrgyAdmin ? "" : this.unitSelector.value;
-        const vehicleId = this.vehicleSelector.value;
+        const vehicleId = isBrgyAdmin ? this.vehicleSelector.value : "";
         const status = this.statusSelector.value;
 
         let selectedVehicleObj = null;
@@ -6295,11 +6286,16 @@ function initAuthGateway() {
                 if (data.user.type === 'pnp_admin') dashSub.textContent = "PNP Emergency Panel";
                 if (data.user.type === 'barangay_admin') {
                     dashSub.textContent = `Barangay ${data.user.barangay} Panel`;
-                    // Hide Responders and Broadcasts tab
+                    // Hide Responders and Broadcasts tab; show Barangay Rescue Vehicles tab
                     const respondersTab = document.querySelector(".nav-btn[data-tab='responders']");
                     const broadcastTab = document.getElementById("nav-btn-broadcast");
+                    const rescueVehiclesTab = document.getElementById("nav-btn-rescue-vehicles");
                     if (respondersTab) respondersTab.style.display = 'none';
                     if (broadcastTab) broadcastTab.style.display = 'none';
+                    if (rescueVehiclesTab) {
+                        rescueVehiclesTab.classList.remove("hidden");
+                        rescueVehiclesTab.style.display = '';
+                    }
                     
                     // Show Barangay Assist button
                     const brgyBtn = document.getElementById("nav-btn-brgy-assist");
@@ -6319,12 +6315,29 @@ function initAuthGateway() {
                         logsHeading.textContent = `Barangay ${data.user.barangay} Emergency Reports`;
                     }
                 } else if (data.user.type === 'mdrrmo_admin') {
+                    // Hide Rescue Vehicles tab (Barangay accounts only); MDRRMO uses Responders tab
+                    const rescueVehiclesTab = document.getElementById("nav-btn-rescue-vehicles");
+                    if (rescueVehiclesTab) {
+                        rescueVehiclesTab.classList.add("hidden");
+                        rescueVehiclesTab.style.display = 'none';
+                    }
                     // Show Barangay Requests button for MDRRMO
                     const reqsBtn = document.getElementById("nav-btn-assistance-reqs");
                     if (reqsBtn) reqsBtn.classList.remove("hidden");
                 } else if (data.user.type === 'bfp_admin' || data.user.type === 'pnp_admin') {
                     const broadcastTab = document.getElementById("nav-btn-broadcast");
+                    const rescueVehiclesTab = document.getElementById("nav-btn-rescue-vehicles");
                     if (broadcastTab) broadcastTab.style.display = 'none';
+                    if (rescueVehiclesTab) {
+                        rescueVehiclesTab.classList.add("hidden");
+                        rescueVehiclesTab.style.display = 'none';
+                    }
+                } else {
+                    const rescueVehiclesTab = document.getElementById("nav-btn-rescue-vehicles");
+                    if (rescueVehiclesTab) {
+                        rescueVehiclesTab.classList.add("hidden");
+                        rescueVehiclesTab.style.display = 'none';
+                    }
                 }
 
                 // Weather control permissions
