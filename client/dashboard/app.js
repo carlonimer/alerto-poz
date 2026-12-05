@@ -584,7 +584,12 @@ class CommandDashboard {
                 const incBrgy = normalizeBrgy(inc.barangay);
                 return (agency === 'Barangay' || cat === 'barangay' || this.isBarangayAssistanceIncident(inc)) && Boolean(incBrgy) && incBrgy === brgy;
             }
-            if (role === 'mdrrmo_admin') return agency === 'MDRRMO' || agency === 'Barangay';
+            if (role === 'mdrrmo_admin') {
+                // MDRRMO account ONLY receives 'report' category citizen reports (and official Barangay Assistance Requests to MDRRMO).
+                // Strictly exclude BARANGAY, MEDICAL, POLICE, ROADCRASH, and FIRE citizen reports.
+                if (this.isBarangayAssistanceIncident(inc)) return true;
+                return this.normalizeCategory(inc) === 'report';
+            }
             
             return true;
         });
@@ -760,7 +765,7 @@ class CommandDashboard {
                 this.incidents.unshift(incident);
                 // Also plot the marker since it wasn't there before
                 this.plotIncidentMarker(incident);
-                if (this.user && this.user.type === 'barangay_admin') {
+                if (this.user && (this.user.type === 'barangay_admin' || this.user.type === 'mdrrmo_admin')) {
                     this.playAlertSound();
                     const logTab = document.querySelector("[data-tab='logs']");
                     if (logTab && !logTab.classList.contains("active")) {
@@ -1034,7 +1039,7 @@ class CommandDashboard {
             if (roleRes && roleRes.ok) {
                 const data = await roleRes.json();
                 if (data.incidents) {
-                    this.incidents = data.incidents.filter(i => !this.isBarangayFloodIncidentRecord(i));
+                    this.incidents = this.filterIncidents(data.incidents);
                 }
             }
 

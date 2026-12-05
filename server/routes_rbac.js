@@ -15,6 +15,20 @@ module.exports = function(app, getDBState, pool, useMySQL) {
         return d.startsWith('[BARANGAY ASSISTANCE REQUEST') || phone.startsWith('ALERTO-BRGY-') || phone.startsWith('ALERTO-DEMO-');
     };
 
+    const normalizeIncidentCategory = (i) => {
+        if (!i) return null;
+        const statusLower = String(i.status || '').trim().toLowerCase();
+        const raw = String(i.category || i.type || '').trim().toLowerCase();
+        if (!raw || raw === 'draft') return null;
+        if (raw === 'medical' || raw === 'med' || raw === 'ambulance' || raw === 'health') return 'medical';
+        if (raw === 'fire' || raw === 'bfp') return 'fire';
+        if (raw === 'police' || raw === 'crime' || raw === 'pnp' || raw === 'law enforcement') return 'police';
+        if (raw === 'barangay' || raw === 'brgy') return 'barangay';
+        if (raw === 'roadcrash' || raw === 'road_crash' || raw === 'road crash' || raw === 'road-crash' || raw === 'accident' || raw === 'vehicular' || raw === 'crash') return 'roadcrash';
+        if (raw === 'report' || raw === 'general report' || raw === 'other' || raw === 'flood' || raw === 'rescue' || raw === 'disaster' || raw === 'hardware emergency') return 'report';
+        return statusLower === 'draft' ? null : 'report';
+    };
+
     const filterIncidents = (incidents, assigned_agency, barangay = null) => {
         return (incidents || []).filter(i => {
             if (isBarangayFloodPolygonRecord(i)) return false;
@@ -32,7 +46,10 @@ module.exports = function(app, getDBState, pool, useMySQL) {
                 return (agency === 'Barangay' || cat === 'barangay' || isBarangayAssistanceIncident(i)) && Boolean(incBrgy) && incBrgy === targetBrgy;
             }
             if (assigned_agency === 'MDRRMO') {
-                return agency === 'MDRRMO' || agency === 'Barangay';
+                // MDRRMO account ONLY receives 'report' category citizen reports (and official Barangay Assistance Requests to MDRRMO).
+                // Strictly exclude BARANGAY, MEDICAL, POLICE, ROADCRASH, and FIRE citizen reports.
+                if (isBarangayAssistanceIncident(i)) return true;
+                return normalizeIncidentCategory(i) === 'report';
             }
             if (assigned_agency && assigned_agency !== 'ALL') {
                 if (agency !== assigned_agency) return false;
