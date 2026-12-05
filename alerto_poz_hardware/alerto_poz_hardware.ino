@@ -12,8 +12,8 @@
 // ==========================================
 
 // 1. WIFI CREDENTIALS:
-const char* ssid = "alerto";
-const char* password = "12345678";
+const char* ssid = "pusong bato";
+const char* password = "Ryzenn17";
 
 // 2. AUTHENTICATED DEVICE CREDENTIALS & ASSIGNED BARANGAY:
 const char* deviceId = "ALERTO-BRGY-BUNEG-01";
@@ -54,19 +54,67 @@ void setup() {
     isButtonLatched = true;
   }
 
-  WiFi.begin(ssid, password);
   Serial.println("==========================================");
   Serial.println("ALERTO-POZ Barangay Push Button Booting...");
   Serial.print("Device ID: ");
   Serial.println(deviceId);
   Serial.print("Assigned Barangay: ");
   Serial.println(assignedBarangay);
+
+  // Clean STA Wi-Fi init (fixes ESP32 Core 3.x/4.x & USB-C clone auth timeouts)
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect(true, true);
+  delay(200);
+  WiFi.setSleep(false);
+  WiFi.setTxPower(WIFI_POWER_15dBm);
+
+  // Scan visible 2.4GHz Wi-Fi networks so we can verify SSID visibility immediately
+  Serial.println("Scanning 2.4GHz WiFi networks...");
+  int n = WiFi.scanNetworks();
+  bool targetFound = false;
+  if (n <= 0) {
+    Serial.println("[WARN] No 2.4GHz WiFi networks detected!");
+  } else {
+    Serial.print("Found ");
+    Serial.print(n);
+    Serial.println(" 2.4GHz network(s):");
+    for (int i = 0; i < n; i++) {
+      String foundSsid = WiFi.SSID(i);
+      Serial.print("  - \"");
+      Serial.print(foundSsid);
+      Serial.print("\" (RSSI: ");
+      Serial.print(WiFi.RSSI(i));
+      Serial.print(" dBm, Ch: ");
+      Serial.print(WiFi.channel(i));
+      Serial.println(")");
+      if (foundSsid == String(ssid)) {
+        targetFound = true;
+      }
+    }
+  }
+  if (!targetFound) {
+    Serial.print("[WARN] Target SSID \"");
+    Serial.print(ssid);
+    Serial.println("\" NOT found in 2.4GHz scan! Check hotspot 2.4GHz band or exact spelling.");
+  }
+
   Serial.print("Connecting to WiFi: ");
   Serial.println(ssid);
+  WiFi.begin(ssid, password);
 
+  int attempts = 0;
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
+    attempts++;
+    if (attempts % 20 == 0) {
+      Serial.print(" [status=");
+      Serial.print(WiFi.status());
+      Serial.println(" — retrying]");
+      WiFi.disconnect();
+      delay(200);
+      WiFi.begin(ssid, password);
+    }
   }
 
   Serial.println("\nConnected to WiFi!");
