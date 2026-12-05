@@ -1,4 +1,5 @@
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 
 // ==========================================
@@ -121,8 +122,15 @@ void sendButtonEventToBackend() {
     return;
   }
 
+  WiFiClientSecure client;
+  client.setInsecure(); // Allow HTTPS connection to Render without bundling root CA
+
   HTTPClient http;
-  http.begin(triggerUrl);
+  http.setTimeout(15000);
+  if (!http.begin(client, triggerUrl)) {
+    Serial.println("[ERROR] Failed to initialize HTTPS connection.");
+    return;
+  }
   http.addHeader("Content-Type", "application/json");
 
   String eventNonce = String(deviceId) + "-" + String(millis()) + "-" + String(pressSequence);
@@ -149,8 +157,12 @@ void sendButtonEventToBackend() {
 void sendHeartbeat() {
   if (WiFi.status() != WL_CONNECTED) return;
 
+  WiFiClientSecure client;
+  client.setInsecure();
+
   HTTPClient http;
-  http.begin(heartbeatUrl);
+  http.setTimeout(10000);
+  if (!http.begin(client, heartbeatUrl)) return;
   http.addHeader("Content-Type", "application/json");
 
   String payload = String("{") +
