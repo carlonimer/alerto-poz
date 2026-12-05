@@ -227,6 +227,10 @@ class CommandDashboard {
         this.unitSelector = document.getElementById("responder-unit-selector");
         this.vehicleSelector = document.getElementById("vehicle-selector");
         this.dispatchBtn = document.getElementById("dispatch-submit");
+        if (this.unitSelector && this.user && this.user.type === 'barangay_admin') {
+            const unitGroup = this.unitSelector.closest('.form-group');
+            if (unitGroup) unitGroup.style.display = 'none';
+        }
         this.dispatchBtn.addEventListener("click", () => this.handleDispatch());
 
         // Broadcast forms
@@ -969,12 +973,14 @@ class CommandDashboard {
                 this.rescue_vehicle_assignments = data.rescue_vehicle_assignments;
             }
             this.renderRescueVehiclesDashboard();
+            if (this.selectedIncident) this.updateUnitDropdown();
         });
 
         this.socket.on('vehicle_updated', (vehicles) => {
             if (Array.isArray(vehicles)) {
                 this.rescue_vehicles = vehicles;
                 this.renderRescueVehiclesDashboard();
+                if (this.selectedIncident) this.updateUnitDropdown();
             } else {
                 this.loadRescueVehicles();
             }
@@ -2177,8 +2183,12 @@ class CommandDashboard {
 
     updateUnitDropdown() {
         if (!this.selectedIncident) return;
-        
-        if (this.user && this.user.type === 'barangay_admin') {
+
+        const isBrgyAdmin = Boolean(this.user && this.user.type === 'barangay_admin');
+        const normalizeBrgy = (val) => String(val || '').trim().replace(/^(barangay|brgy\.?)\s+/i, '').trim().toLowerCase();
+        const unitGroup = this.unitSelector ? this.unitSelector.closest('.form-group') : null;
+
+        if (isBrgyAdmin) {
             const statusOptions = [
                 { value: 'pending', label: 'Pending' },
                 { value: 'acknowledged', label: 'Acknowledged' },
@@ -2194,16 +2204,66 @@ class CommandDashboard {
             this.statusSelector.value = this.selectedIncident.status || 'Draft';
         }
         this.statusSelector.disabled = false;
-        
+
         this.unitSelector.innerHTML = '<option value="">-- Select Available Personnel/Unit --</option>';
         this.vehicleSelector.innerHTML = '<option value="">-- Select Available Vehicle --</option>';
-        
-        if (this.user && this.user.type === 'barangay_admin') {
-            const brgyOpt = document.createElement("option");
-            brgyOpt.value = "barangay_patrol";
-            brgyOpt.textContent = `Barangay ${this.user.barangay} Tanod / Quick Response Team`;
-            this.unitSelector.appendChild(brgyOpt);
+
+        // BARANGAY ACCOUNT ONLY: Hide municipal Personnel/Unit responders and restrict selection strictly
+        // to THIS barangay's own Available rescue vehicles from their Rescue Vehicles tab.
+        if (isBrgyAdmin) {
+            if (unitGroup) unitGroup.style.display = 'none';
+            this.unitSelector.value = '';
+            this.unitSelector.disabled = true;
+
+            const myBrgyKey = normalizeBrgy(this.user.barangay);
+            const brgyAvailableVehicles = (this.rescue_vehicles || []).filter(v => {
+                if (!v || (v.is_active !== undefined && Number(v.is_active) === 0)) return false;
+                const isAvail = String(v.status || '').trim().toLowerCase() === 'available';
+                if (!isAvail) return false;
+                return normalizeBrgy(v.barangay || v.agency) === myBrgyKey;
+            });
+
+            if (brgyAvailableVehicles.length === 0) {
+                this.vehicleSelector.innerHTML = `<option value="">-- No Available Rescue Vehicle in Brgy. ${this.user.barangay || ''} --</option>`;
+            } else {
+                this.vehicleSelector.innerHTML = '<option value="">-- Select Available Rescue Vehicle --</option>';
+                brgyAvailableVehicles.forEach(v => {
+                    const opt = document.createElement("option");
+                    opt.value = v.id;
+                    const plate = v.plate_number || v.number || 'NO-PLATE';
+                    const typeLabel = v.type ? ` • ${v.type}` : '';
+                    opt.textContent = `${v.name} (${plate})${typeLabel}`;
+                    this.vehicleSelector.appendChild(opt);
+                });
+            }
+
+            let hasAssignedOwnVehicle = false;
+            if (this.selectedIncident.assignedVehicle) {
+                const matchedV = (this.rescue_vehicles || []).find(v =>
+                    v &&
+                    normalizeBrgy(v.barangay || v.agency) === myBrgyKey &&
+                    (String(v.id) === String(this.selectedIncident.assignedVehicle) ||
+                     String(this.selectedIncident.assignedVehicle).includes(v.name))
+                );
+                if (matchedV) {
+                    hasAssignedOwnVehicle = true;
+                    if (!Array.from(this.vehicleSelector.options).some(o => String(o.value) === String(matchedV.id))) {
+                        const opt = document.createElement("option");
+                        opt.value = matchedV.id;
+                        opt.textContent = `${matchedV.name} (${matchedV.plate_number || matchedV.number || 'NO-PLATE'}) [Currently Assigned]`;
+                        this.vehicleSelector.appendChild(opt);
+                    }
+                    this.vehicleSelector.value = matchedV.id;
+                }
+            }
+
+            this.vehicleSelector.disabled = brgyAvailableVehicles.length === 0 && !hasAssignedOwnVehicle;
+            this.dispatchBtn.disabled = false;
+            return;
         }
+
+        // MDRRMO / BFP / PNP / Authority accounts keep full personnel/unit + vehicle dispatch selectors
+        if (unitGroup) unitGroup.style.display = '';
 
         const availableUnits = this.responders.filter(r => r.status === 'available');
         
@@ -2259,16 +2319,9 @@ class CommandDashboard {
         if (recommendedGroup.children.length > 0) this.unitSelector.appendChild(recommendedGroup);
         if (otherGroup.children.length > 0) this.unitSelector.appendChild(otherGroup);
         
-        const myBrgyKey = (this.user && this.user.type === 'barangay_admin' && this.user.barangay)
-            ? String(this.user.barangay).trim().toLowerCase()
-            : null;
         const availableVehicles = (this.rescue_vehicles || []).filter(v => {
-            const isAvail = String(v.status || '').toLowerCase() === 'available';
-            if (!isAvail) return false;
-            if (myBrgyKey) {
-                return String(v.barangay || v.agency || '').trim().toLowerCase() === myBrgyKey;
-            }
-            return true;
+            if (!v || (v.is_active !== undefined && Number(v.is_active) === 0)) return false;
+            return String(v.status || '').toLowerCase() === 'available';
         });
         availableVehicles.forEach(v => {
             const opt = document.createElement("option");
@@ -2303,8 +2356,10 @@ class CommandDashboard {
 
     async handleDispatch() {
         if (!this.selectedIncident) return;
-        
-        const unitId = this.unitSelector.value;
+
+        const isBrgyAdmin = Boolean(this.user && this.user.type === 'barangay_admin');
+        const normalizeBrgy = (val) => String(val || '').trim().replace(/^(barangay|brgy\.?)\s+/i, '').trim().toLowerCase();
+        const unitId = isBrgyAdmin ? "" : this.unitSelector.value;
         const vehicleId = this.vehicleSelector.value;
         const status = this.statusSelector.value;
 
@@ -2314,6 +2369,19 @@ class CommandDashboard {
             const alreadyAssigned = this.selectedIncident.assignedVehicle &&
                 (String(this.selectedIncident.assignedVehicle) === String(vehicleId) ||
                  (selectedVehicleObj && String(this.selectedIncident.assignedVehicle).includes(selectedVehicleObj.name)));
+
+            if (isBrgyAdmin) {
+                const myBrgyKey = normalizeBrgy(this.user.barangay);
+                if (!selectedVehicleObj || normalizeBrgy(selectedVehicleObj.barangay || selectedVehicleObj.agency) !== myBrgyKey) {
+                    alert(`You can only assign an available rescue vehicle registered to Barangay ${this.user.barangay}.`);
+                    return;
+                }
+                if (!alreadyAssigned && String(selectedVehicleObj.status || '').trim().toLowerCase() !== 'available') {
+                    alert(`Vehicle "${selectedVehicleObj.name}" is not currently Available.`);
+                    return;
+                }
+            }
+
             if (selectedVehicleObj && !alreadyAssigned) {
                 const confirmed = confirm(`Confirm Rescue Vehicle Assignment:\n\nAssign "${selectedVehicleObj.name}" (${selectedVehicleObj.plate_number || selectedVehicleObj.number} — Brgy. ${selectedVehicleObj.barangay}) to Incident ${this.selectedIncident.id}?\n\nIts status will be updated to On Duty.`);
                 if (!confirmed) return;
@@ -2328,7 +2396,7 @@ class CommandDashboard {
         try {
             const token = this.getAuthToken();
             if (selectedVehicleObj && String(selectedVehicleObj.status).toLowerCase() === 'available') {
-                await fetch(`/api/rescue-vehicles/${selectedVehicleObj.id}/assign`, {
+                const assignRes = await fetch(`/api/rescue-vehicles/${selectedVehicleObj.id}/assign`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -2340,6 +2408,12 @@ class CommandDashboard {
                         remarks: `Assigned via Incident Console to ${this.selectedIncident.id}`
                     })
                 });
+                const assignData = await assignRes.json().catch(() => ({}));
+                if (!assignRes.ok || !assignData.success) {
+                    alert(assignData.error || "Failed to assign rescue vehicle.");
+                    await this.loadRescueVehicles();
+                    return;
+                }
             }
 
             const vehicleLabel = selectedVehicleObj
@@ -2353,7 +2427,7 @@ class CommandDashboard {
                 updatedBy: this.user ? (this.user.name || (this.user.type === 'barangay_admin' ? `Barangay ${this.user.barangay} Official` : 'Command Center')) : 'Command Center'
             };
             
-            if (status === 'dispatching' && unitId) {
+            if (status === 'dispatching' && (unitId || (isBrgyAdmin && vehicleLabel))) {
                 payload.responseProgress = 'en_route';
             } else if (status === 'resolved' || status === 'closed') {
                 payload.responseProgress = null; // Clear on resolve
@@ -2372,7 +2446,8 @@ class CommandDashboard {
             if (this.user && this.user.type === 'barangay_admin' && res.ok) {
                 this.selectedIncident.status = status;
                 if (unitId) this.selectedIncident.assignedUnit = unitId;
-                if (vehicleId) this.selectedIncident.assignedVehicle = vehicleId;
+                if (vehicleLabel) this.selectedIncident.assignedVehicle = vehicleLabel;
+                await this.loadRescueVehicles();
 
                 const statusLabelMap = {
                     pending: 'Pending',
@@ -2408,10 +2483,14 @@ class CommandDashboard {
             alert('Failed to update incident.');
         } finally {
             if (this.selectedIncident) {
-                this.unitSelector.disabled = false;
-                this.vehicleSelector.disabled = false;
-                this.statusSelector.disabled = false;
-                this.dispatchBtn.disabled = false;
+                if (isBrgyAdmin) {
+                    this.updateUnitDropdown();
+                } else {
+                    this.unitSelector.disabled = false;
+                    this.vehicleSelector.disabled = false;
+                    this.statusSelector.disabled = false;
+                    this.dispatchBtn.disabled = false;
+                }
             }
         }
     }
@@ -3024,6 +3103,7 @@ class CommandDashboard {
                     this.rescue_vehicle_assignments = data.history;
                 }
                 this.renderRescueVehiclesDashboard();
+                if (this.selectedIncident) this.updateUnitDropdown();
             }
         } catch (e) {
             console.error("Failed to load rescue vehicles:", e);
